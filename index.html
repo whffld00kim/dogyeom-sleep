@@ -19,6 +19,20 @@
   <meta name="apple-mobile-web-app-title" content="도겸 수면" />
   <title>도겸 수면</title>
   <link rel="manifest" href="manifest.json" />
+  <script>
+    // 탭이면 가로용 설정 파일(manifest-tab.json, "landscape")로 바꿔 끼운다 — 폰·폴드는 manifest.json("natural" = 세로) 그대로 (2026-11-24).
+    // 설치할 때 그 페이지에 걸린 설정 파일의 방향이 설치 앱에 박힌다 → 탭은 열 때부터 가로. 영어 앱에서 먼저 확인(탭 S7+ ✓).
+    // JS 잠금(screen.orientation.lock)은 안드로이드에서 전체 화면일 때만 허락돼 쓰지 않는다. manifest 두 벌 — 이름·아이콘을 고치면 둘 다.
+    // 탭 = 화면 짧은 변 600 이상 + 긴 변/짧은 변 1.3 이상 (폴드 펼침 약 1.1 · 폰 600 미만). 주소에 ?tab=1 / ?tab=0 이면 그 값이 이긴다.
+    // 규칙은 LifeOS apps-internals screen-layout.md 「화면 방향」.
+    (function () {
+      try {
+        var a = Math.min(screen.width, screen.height), b = Math.max(screen.width, screen.height);
+        var q = /[?&]tab=([01])/.exec(location.search);
+        if (q ? q[1] === '1' : (a >= 600 && b / a >= 1.3)) document.querySelector('link[rel="manifest"]').href = 'manifest-tab.json';
+      } catch (e) {}
+    })();
+  </script>
   <link rel="icon" href="icons/app-any-192.png" />
   <link rel="apple-touch-icon" href="icons/app-any-192.png" />
   <!-- 로그인 복원에 쓰는 구글 서버 두 곳과 SDK 주소에 미리 연결 (연결 하나에 0.2초쯤, 2026-10-16) -->
