@@ -559,3 +559,20 @@ test('폰 사본: 다른 계정의 사본이면 쓰지 않는다', () => run({ f
   await page.waitForFunction(u => JSON.parse(localStorage.getItem('dsleep_cache_v1') || '{}').uid === u, UID, { timeout: 5000 });
   assert.equal(await page.locator('#rec-events .ev').count(), 1);
 }));
+
+test('생년월일은 코드가 아니라 데이터의 설정값에서 온다 — 없으면 나이·「태어난 지」가 비고, 오면 바로 보이고, 사본에도 남는다 (2026-12-03)', () => run({ fake: signedIn() }, async page => {
+  await waitApp(page);
+  assert.equal(await page.textContent('#rec-age'), '', '설정값이 없으면 나이는 빈칸');
+  assert.equal(await page.evaluate(() => getComputedStyle(document.querySelector('.since .since-n')).visibility), 'hidden', '「태어난 지」도 숨긴다');
+  await page.evaluate(h => window.__fake.db.serverSet('dogyeom-sleep/' + h + '/settings/birth', '2020-01-15'), HID);   // 지어낸 날짜
+  await page.waitForFunction(() => document.getElementById('rec-age').textContent !== '', null, { timeout: 3000 });
+  assert.equal(await page.textContent('#rec-age'), '6세 8개월 27일');
+  assert.equal(await page.textContent('#rec-since'), '2462');
+  assert.equal(await page.evaluate(() => getComputedStyle(document.querySelector('.since .since-n')).visibility), 'visible');
+  await page.waitForFunction(() => JSON.parse(localStorage.getItem('dsleep_cache_v1') || '{}').birth === '2020-01-15', null, { timeout: 5000 });
+  await page.evaluate(() => window.__fake.db.goOffline());
+  await page.reload();
+  await waitApp(page);
+  assert.equal(await page.textContent('#rec-age'), '6세 8개월 27일', '다시 열면 사본의 값으로 바로 보인다');
+  assert.equal(await page.evaluate(() => /Date(d{4}, ?d+, ?d+)/.test(document.documentElement.innerHTML)), false);
+}));

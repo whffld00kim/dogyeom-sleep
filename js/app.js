@@ -68,10 +68,13 @@
     try { const c = JSON.parse(LS.get(CACHE_KEY) || 'null'); return c && c.uid && c.hid && c.dogyeom ? c : null; } catch (e) { return null; }
   }
   let cacheT = 0, cacheHid = null, cacheDirty = false;
+  // 생년월일(나이·「태어난 지」 계산용)은 코드가 아니라 데이터의 설정값이다 (2026-12-03). 사본에 같이 둬 「사본 먼저 열기」에서도 나이가 바로 보인다
+  let birth = null;
+  function applyBirth(v) { birth = S.setBirth(v) ? v : null; document.body.classList.toggle('nobirth', !birth); }
   function saveCacheNow() {
     if (!cacheDirty || !uid || !cacheHid) return;
     cacheDirty = false;
-    LS.set(CACHE_KEY, JSON.stringify({ uid, hid: cacheHid, at: Date.now(), dogyeom: store.dogyeom, me: store.me }));
+    LS.set(CACHE_KEY, JSON.stringify({ uid, hid: cacheHid, at: Date.now(), birth, dogyeom: store.dogyeom, me: store.me }));
   }
   // 사본 저장(약 560KB 직렬화)은 0.8초 뒤, 그것도 한가할 때 — 막 누른 손과 겹치면 멈칫한다 (2026-10-16). 화면을 떠날 땐 바로
   function saveCacheSoon() {
@@ -205,7 +208,8 @@
     const d = new Date(recDay);
     $('rec-date').textContent = `${d.getFullYear()}년 ${d.getMonth() + 1}월 ${d.getDate()}일 (${WD[d.getDay()]})`;
     $('rec-age').textContent = S.age(recDay);
-    $('rec-since').textContent = Math.round((recDay - S.BIRTH.getTime()) / S.DAY);
+    const since = S.sinceBirth(recDay);
+    $('rec-since').textContent = since == null ? '' : since;
     $('rec-next').disabled = recDay >= S.dayStart(Date.now());
     $('rec-today').classList.toggle('off', recDay === S.dayStart(Date.now()));   // 오늘을 보고 있으면 숨김
 
@@ -750,6 +754,14 @@
           }, w === 'dogyeom' ? onErr : () => {});
           refs[w].child('memos').on('value', s => { store[w].memos = s.val() || {}; if (w === who) { memos = store[w].memos; renderRecord(); renderMemos(); } saveCacheSoon(); });
         }
+        // 생년월일 설정값 — 못 읽어도(값 없음·권한) 앱은 그대로 돌고 나이 칸만 빈다
+        refs.dogyeom.child('settings/birth').on('value', s => {
+          const v = s.val();
+          if (v === birth) return;
+          applyBirth(v);
+          if (drawn) { renderRecord(); if (sumVisible()) renderSummary(); renderMemos(); }
+          saveCacheSoon();
+        }, () => {});
         try { localStorage.setItem('dsleep_signed_in', '1'); } catch (e) {}
       } catch (e) {
         setStatus('');
@@ -772,6 +784,7 @@
     }
     store.me.memos[S.ymd(S.addDays(d, -2))] = { text: '밤에 폰을 안 봤더니 금방 잠들었다.' };
     events = store.dogyeom.events; memos = store.dogyeom.memos;   // 아래 예시는 도겸 쪽
+    { const b = new Date(d); b.setFullYear(b.getFullYear() - 6); b.setMonth(b.getMonth() - 4); b.setDate(b.getDate() - 9); applyBirth(S.ymd(b.getTime())); }   // 예시용으로 지어낸 날짜 (오늘에서 6년 4개월 9일 전)
     for (let k = 9; k >= 1; k--) {
       const day = S.addDays(d, -k);
       events['s' + n++] = { type: 'sleep', t: day + 22 * H + (k % 3) * 20 * 60 * 1000 };
@@ -786,10 +799,11 @@
   }
 
   bind();
+  applyBirth(null);
   // 로그인했던 기기 + 사본이 있으면 서버를 기다리지 않고 바로 그린다 (위 「폰 사본으로 먼저 열기」)
   const cached = !DEMO && LS.get('dsleep_signed_in') === '1' ? readCache() : null;
   if (cached) {
-    uid = cached.uid; cacheHid = cached.hid;
+    uid = cached.uid; cacheHid = cached.hid; applyBirth(cached.birth || null);
     paths.dogyeom = 'dogyeom-sleep/' + cached.hid; paths.me = 'my-sleep/' + cached.uid;   // 로그인 확인 전에도 누른 기록을 적어 둘 곳 (2026-10-16)
     for (const w of ['dogyeom', 'me']) { const c = cached[w] || {}; store[w].events = withPending(w, c.events || {}); store[w].memos = c.memos || {}; }
     applyWho(); render(); renderMemos(); showApp(); mark('사본');

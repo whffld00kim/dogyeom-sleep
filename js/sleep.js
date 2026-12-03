@@ -8,7 +8,19 @@
 (function (root) {
   'use strict';
   const MIN = 60 * 1000, DAY = 24 * 60 * MIN;
-  const BIRTH = new Date(2020, 4, 19);   // 도겸 2020-05-19
+  // 생년월일은 코드에 두지 않는다 (2026-12-03 — 공개 저장소·배포 주소에서 누구나 받아 갈 수 있었다).
+  // 앱이 로그인 뒤 데이터의 설정값(dogyeom-sleep/<가구>/settings/birth, 'YYYY-MM-DD')을 읽어 setBirth 로 넣는다.
+  // 값이 없으면 나이·「태어난 지」는 빈칸으로 둔다
+  let BIRTH = null;
+  function setBirth(v) {
+    const m = typeof v === 'string' ? /^(\d{4})-(\d{2})-(\d{2})$/.exec(v) : null;
+    const d = m ? new Date(+m[1], +m[2] - 1, +m[3]) : null;
+    BIRTH = d && d.getMonth() === +m[2] - 1 && d.getDate() === +m[3] ? d : null;   // 02-31 같은 없는 날짜는 받지 않는다
+    return !!BIRTH;
+  }
+  const hasBirth = () => !!BIRTH;
+  // 태어난 지 며칠 (그날 0시 기준). 생년월일을 모르면 null
+  function sinceBirth(dayMs) { return BIRTH ? Math.round((dayMs - BIRTH.getTime()) / DAY) : null; }
 
   // 사건 목록 → 잠 목록 [{s, e, sleepId, wakeId, open}]
   //  - 수면 뒤 수면(기상 빠짐): 앞의 것을 버리고 뒤의 것부터 센다 (잘못 누른 경우가 대부분)
@@ -121,6 +133,7 @@
 
   // 만 나이 "6세 4개월 9일"
   function age(dateMs) {
+    if (!BIRTH) return '';
     const d = new Date(dateMs);
     let y = d.getFullYear() - BIRTH.getFullYear();
     let m = d.getMonth() - BIRTH.getMonth();
@@ -136,6 +149,6 @@
   function ymd(ms) { const d = new Date(ms); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; }
   function parseYmd(s) { const [y, m, d] = s.split('-').map(Number); return new Date(y, m - 1, d).getTime(); }
 
-  const api = { MIN, DAY, BIRTH, STALE_H, sessions, dayStart, addDays, dayPieces, dayTotal, splitSleeps, daySleep, fmtDur, fmtDur2, fmtHM, age, weekStart, ymd, parseYmd };
+  const api = { MIN, DAY, setBirth, hasBirth, sinceBirth, STALE_H, sessions, dayStart, addDays, dayPieces, dayTotal, splitSleeps, daySleep, fmtDur, fmtDur2, fmtHM, age, weekStart, ymd, parseYmd };
   if (typeof module !== 'undefined' && module.exports) module.exports = api; else root.Sleep = api;
 })(typeof window !== 'undefined' ? window : globalThis);

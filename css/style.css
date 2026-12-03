@@ -46,6 +46,7 @@ button { font: inherit; color: inherit; background: none; border: 0; cursor: poi
 .me .age { visibility: hidden; }
 /* 「나」에서도 「태어난 지」 칸은 자리를 지킨다 — 칸을 없애면 기록 머리글의 이름 알약이 오른쪽으로 32px 밀려 정리표와 어긋났다 (2026-10-08 사용자 지적). 글자만 숨기고 「오늘」 버튼은 둔다 */
 .me .since small, .me .since .since-n { visibility: hidden; }
+.nobirth .since small, .nobirth .since .since-n { visibility: hidden; }   /* 생년월일 설정값을 아직 못 읽었으면 「태어난 지」를 비운다 (2026-12-03) */
 .face { font-size: 14px; }
 .nav { display: flex; align-items: center; justify-content: space-between; }
 .arrow { font-size: 40px; line-height: 1; width: 52px; height: 52px; color: #ddd; }

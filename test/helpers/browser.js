@@ -16,7 +16,7 @@ function baseServer(extra = {}) {
   return {
     users: { [UID]: { householdId: HID }, [UID2]: { householdId: HID } },
     households: { [HID]: { members: { [UID]: true, [UID2]: true } } },
-    'dogyeom-sleep': { [HID]: { events: {}, memos: {} } },
+    'dogyeom-sleep': { [HID]: { events: {}, memos: {}, settings: { birth: '2020-01-15' } } },   // 지어낸 생년월일
     ...extra
   };
 }

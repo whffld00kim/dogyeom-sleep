@@ -152,13 +152,23 @@ test('자는 중: 밤에 잠들었으면 다음 날 아침 몫의 밤잠, 낮에
 });
 
 test('만 나이·주 시작·날짜 문자열', () => {
-  assert.equal(S.age(at(2026, 10, 13)), '6세 4개월 24일');
-  assert.equal(S.age(at(2026, 3, 1)), '5세 9개월 10일');     // 전달(2월 28일) 을 빌려 센다
-  assert.equal(S.age(at(2026, 5, 19)), '6세 0개월 0일');
+  // 생년월일은 앱이 데이터에서 읽어 넣는다 — 시험은 지어낸 날짜로 (공개 저장소에 실제 날짜를 적지 않는다)
+  assert.equal(S.age(at(2026, 10, 13)), '');                 // 아직 모르면 빈칸
+  assert.equal(S.sinceBirth(at(2026, 10, 13)), null);
+  assert.equal(S.setBirth('2020-02-31'), false);              // 없는 날짜
+  assert.equal(S.setBirth('20200115'), false);
+  assert.equal(S.setBirth(null), false);
+  assert.equal(S.hasBirth(), false);
+  assert.equal(S.setBirth('2020-01-15'), true);
+  assert.equal(S.age(at(2026, 10, 13)), '6세 8개월 28일');     // 전달(9월 30일) 을 빌려 센다
+  assert.equal(S.age(at(2026, 3, 1)), '6세 1개월 14일');       // 전달(2월 28일) 을 빌려 센다
+  assert.equal(S.age(at(2026, 1, 15)), '6세 0개월 0일');
+  assert.equal(S.age(at(2025, 12, 20)), '5세 11개월 5일');
   assert.equal(S.weekStart(at(2026, 10, 13, 15)), at(2026, 10, 11));   // 화 → 그 주 일요일
   assert.equal(S.weekStart(at(2026, 10, 11)), at(2026, 10, 11));
   assert.equal(S.ymd(at(2026, 10, 5, 23, 59)), '2026-10-05');
   assert.equal(S.parseYmd('2026-10-05'), at(2026, 10, 5));
   assert.equal(S.addDays(at(2026, 10, 31), 1), at(2026, 11, 1));
-  assert.equal(Math.round((S.dayStart(at(2026, 10, 13)) - S.BIRTH.getTime()) / S.DAY), 2338);
+  assert.equal(S.sinceBirth(S.dayStart(at(2026, 10, 13))), 2463);
+  S.setBirth(null);
 });
