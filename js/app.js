@@ -17,6 +17,12 @@
    같은 앱으로 내 수면도 적는다. 데이터는 가구가 아니라 **내 계정 밑** `my-sleep/{uid}`(규칙: 본인 uid만) —
    같은 가구의 다른 사람에겐 보이지 않는다. 「나」 전환은 기본 숨김: 이 기기에서 머리글 이름을 **길게 눌러** 켜거나
    `?me=1`로 연다(localStorage `dsleep_me`). 켜면 머리글 이름을 눌러 도겸 ↔ 나. 「나」에선 나이·생후·성장 메모 표기를 뺀다.
+
+   ── 2026-12-18 전체 점검에서 고친 것 ────────────
+   기상이 빠진 수면 안내(오늘 화면 맨 위 한 줄) · 짝을 깨는 기록은 저장 전에 한 번 묻기 · 짝 없는 줄 표시 ·
+   메모 쓰던 글 보호(임시 보관·바깥 터치로 안 닫힘·날짜는 창을 연 날·비우기 확인) · 자판에 맞춘 창 높이 ·
+   화면이 다시 보이거나 연결이 돌아오면 서버 값을 새로 확인한 뒤에 새 기록을 보낸다(fresh) · 오래된 못 보낸 수정 버리기 ·
+   판 번호·로그아웃(메모 화면 아래) · 서비스워커 등록을 여기로(index.html 에 줄 안 스크립트 없음)
 ============================================= */
 (function () {
   'use strict';
@@ -24,6 +30,7 @@
   const $ = id => document.getElementById(id);
   const QS = new URLSearchParams(location.search);
   const DEMO = QS.has('demo');
+  const APP_VER = '20261218';                             // index.html ?v= · sw.js CACHE 와 같은 값 (test/sw.test.js 가 본다)
   const LS = { get: k => { try { return localStorage.getItem(k); } catch (e) { return null; } }, set: (k, v) => { try { v === null ? localStorage.removeItem(k) : localStorage.setItem(k, v); } catch (e) {} } };
   if (QS.get('me') === '1') LS.set('dsleep_me', '1');
   let meOn = LS.get('dsleep_me') === '1';                 // 이 기기에서 「나」 전환을 보일지
@@ -128,9 +135,17 @@
   }
 
   /* ---------- 공통 ---------- */
-  function toast(msg) {
+  function toast(msg, ms) {
     const el = $('toast'); el.textContent = msg; el.classList.remove('hidden');
-    clearTimeout(toast._t); toast._t = setTimeout(() => el.classList.add('hidden'), 2200);
+    clearTimeout(toast._t); toast._t = setTimeout(() => el.classList.add('hidden'), ms || 2200);
+  }
+  // 실패 알림은 영어 코드 대신 한국어로 (2026-12-18)
+  function errText(e) {
+    const raw = (e && (e.code || e.message)) || '';
+    const c = String(raw).toLowerCase();
+    if (c.includes('permission')) return '서버가 받지 않았어요 (권한이 없거나 글이 너무 깁니다)';
+    if (c.includes('network') || c.includes('offline') || c.includes('disconnect') || c.includes('unavailable')) return '인터넷 연결을 확인해 주세요';
+    return raw || '알 수 없는 오류';
   }
   const WD = ['일', '월', '화', '수', '목', '금', '토'];
   function hm(ms) {
@@ -143,7 +158,7 @@
 
   function recompute() { sess = S.sessions(events, Date.now()); split = S.splitSleeps(sess); }
   // 정리표가 안 보이면 그리지 않는다 — 폰은 탭을 열 때(show), 태블릿 가로는 늘 보인다 (2026-10-16)
-  const WIDE = window.matchMedia('(min-width: 900px) and (orientation: landscape)');
+  const WIDE = window.matchMedia('(min-width: 900px) and (orientation: landscape) and (min-device-height: 500px)');   // css 맨 아래 미디어쿼리와 같은 조건
   const sumVisible = () => WIDE.matches || $('page-summary').classList.contains('active');
   let drawn = false;
   function render() { drawn = true; recompute(); renderRecord(); if (sumVisible()) renderSummary(); }
@@ -230,7 +245,18 @@
     else night = ds.bad ? '밤 <span class="warn">기상 누락? (합계에서 뺌)</span>' : '밤 <span class="sub">기록 없음</span>';
     $('rec-total').innerHTML = night + (ds.napCount ? `<br>낮잠 ${hmDur(ds.nap)}${ds.napOpen ? ' <span class="live">자는 중</span>' : ''}` : '');
 
+    // 기상이 빠진 수면 안내 (2026-12-18) — 수면을 누르고 18시간 넘게 기상이 없으면, 그 뒤 날짜의 화면 맨 위에 한 줄.
+    // 그대로 다음 수면·기상을 누르면 그 밤이 말없이 합계에서 빠지거나 이틀짜리 잠이 된다. 누르면 기상을 채울 날로 간다
+    const st = sess.find(x => x.open && x.stale), al = $('rec-alert');
+    if (st && recDay >= S.dayStart(st.s)) {
+      const fix = fixDayOf(st.s), fd = new Date(fix);
+      al.dataset.day = String(fix);
+      al.textContent = `⚠️ ${when(st.s)} 수면에 기상이 빠져 있어요 — ` + (recDay === fix ? '아래 「기상」으로 일어난 시각을 넣어 주세요' : `눌러서 ${fd.getMonth() + 1}월 ${fd.getDate()}일 화면에서 채우기`);
+      al.classList.remove('hidden');
+    } else al.classList.add('hidden');
+
     // 사건 목록 (시각 오름차순)
+    const orph = S.orphans(events);
     const day1 = S.addDays(recDay, 1);
     const list = Object.entries(events).map(([id, v]) => ({ id, ...v }))
       .filter(v => v.t >= recDay && v.t < day1).sort((a, b) => a.t - b.t);
@@ -245,7 +271,8 @@
           ? `<span class="dur live">기상을 안 눌렀어요 — ${S.fmtDur((Date.now() - v.t) / S.MIN)}째 (합계에서 뺌)</span>`
           : `<span class="dur live">자는 중 ${S.fmtDur((Date.now() - v.t) / S.MIN)}</span>`;
       }
-      return `<button class="row ev" data-id="${v.id}">
+      if (orph.has(v.id)) extra = `<span class="dur live warn">${v.type === 'sleep' ? '기상 없음 (합계에서 뺌)' : '짝이 될 수면 없음'}</span>`;   // 짝 없는 줄 (2026-12-18)
+      return `<button class="row ev" data-id="${esc(v.id)}">
         <span class="time"><small>${t.ap}</small>${t.text}</span>
         <span class="ev-icon ${v.type}">${v.type === 'sleep' ? '🌙' : '☀️'}</span>
         <span class="ev-name">${v.type === 'sleep' ? '수면' : '기상'}</span>${extra}
@@ -255,6 +282,30 @@
     const memo = memos[S.ymd(recDay)];
     $('memo-text').textContent = memo && memo.text ? memo.text : '';
     $('memo-text').classList.toggle('hidden', !(memo && memo.text));
+  }
+
+  const when = ms => { const d = new Date(ms), x = hm(ms); return `${d.getMonth() + 1}월 ${d.getDate()}일 ${x.ap} ${x.text}`; };
+  // 기상이 빠진 수면의 기상을 채울 날 — 낮 12시 뒤에 잠들었으면 다음 날 아침, 아니면 그날 (오늘보다 뒤로는 안 간다)
+  function fixDayOf(s) {
+    const d = new Date(s), day = S.dayStart(s);
+    return Math.min(d.getHours() >= 12 ? S.addDays(day, 1) : day, S.dayStart(Date.now()));
+  }
+  // 저장하려는 기록이 짝을 깨는가 (2026-12-18) — 깨면 저장 전에 한 번 묻는다. 물어볼 글을 돌려준다(없으면 null).
+  // 수면 뒤 수면(앞 잠이 합계에서 빠짐) · 기상 뒤 기상 · 수면보다 앞선 기상 · 16시간 넘게 묶이는 잠(기상이 빠진 것)
+  function pairWarn(id, rec) {
+    const key = id || '__new';
+    const next = { ...events, [key]: { ...(id ? events[id] : null), type: rec.type, t: rec.t } };
+    const before = S.orphans(events), after = S.orphans(next);
+    const lost = [...after].filter(k => k !== key && !before.has(k)).map(k => next[k]);
+    const ls = lost.find(v => v.type === 'sleep');
+    if (ls) return `${when(ls.t)} 수면에 기상이 없어요.\n이대로 넣으면 그 잠은 합계에서 빠집니다. (그 기상을 먼저 넣으면 살아납니다)`;
+    if (lost.length) return `이대로 넣으면 ${when(lost[0].t)} 기상이 짝 없는 기록이 됩니다.`;
+    if (after.has(key) && !(id && before.has(id))) return rec.type === 'wake'
+      ? '이 기상 앞에 짝이 될 수면이 없어요.\n(바로 앞 기록도 기상이거나, 수면보다 앞선 시각입니다)'
+      : '이 수면 뒤에 기상 없이 또 수면이 있어, 이 잠은 합계에서 빠집니다.';
+    const x = S.sessions(next, Date.now()).find(x => !x.open && (x.wakeId === key || x.sleepId === key));
+    if (x && x.e - x.s >= S.BAD_H * 60 * S.MIN) return `${when(x.s)} 수면과 ${when(x.e)} 기상이 묶여 ${S.fmtDur((x.e - x.s) / S.MIN)}짜리 잠이 됩니다 (합계에서 빠짐).\n그 사이 기록이 빠진 것 같아요.`;
+    return null;
   }
 
   /* ---------- 정리표 ---------- */
@@ -355,7 +406,7 @@
   }
 
   /* ---------- 성장 메모 모아 보기 ---------- */
-  function esc(s) { return String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c])); }
+  function esc(s) { return String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c])); }
   function reEsc(s) { return s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'); }
   function memoList() {
     return Object.entries(memos).filter(([, v]) => v && v.text).map(([k, v]) => ({ key: k, text: v.text }))
@@ -379,12 +430,18 @@
     const hl = t => hlRe ? t.split(hlRe).map((s, i) => i % 2 ? `<mark>${esc(s)}</mark>` : esc(s)).join('') : esc(t);
     $('memos-list').innerHTML = list.length ? list.map(x => {
       const d = new Date(S.parseYmd(x.key));
-      return `<button class="mcard" data-key="${x.key}"><div class="md">${d.getFullYear()}년 ${d.getMonth() + 1}월 ${d.getDate()}일 (${WD[d.getDay()]})<small>${S.age(d.getTime())}</small></div><div class="mt">${hl(x.text)}</div></button>`;
+      return `<button class="mcard" data-key="${esc(x.key)}"><div class="md">${d.getFullYear()}년 ${d.getMonth() + 1}월 ${d.getDate()}일 (${WD[d.getDay()]})<small>${S.age(d.getTime())}</small></div><div class="mt">${hl(x.text)}</div></button>`;
     }).join('') : `<div class="empty">${q ? '찾는 메모가 없습니다' : '이 달에 쓴 메모가 없습니다'}</div>`;
   }
   function openMemos() {
     const d = new Date(recDay); memoMonth = new Date(d.getFullYear(), d.getMonth(), 1).getTime();
-    $('memos-screen').classList.remove('hidden'); pushLayer('screen'); renderMemos();
+    $('memos-screen').classList.remove('hidden'); pushLayer('screen'); renderMemos(); renderAbout();
+  }
+  // 판 번호·로그인한 계정·로그아웃 — 메모 화면 맨 아래 (2026-12-18. 폰에 새 판이 깔렸는지, 어느 계정인지 볼 곳이 없었다)
+  let email = null;
+  function renderAbout() {
+    $('about-text').textContent = '판 ' + APP_VER + (DEMO ? ' · 둘러보기' : email ? ' · ' + email : '');
+    $('about-logout').classList.toggle('hidden', DEMO || !uid);
   }
   function shiftMonth(n) { const d = new Date(memoMonth); memoMonth = new Date(d.getFullYear(), d.getMonth() + n, 1).getTime(); renderMemos(); }
   function openMonthPicker() {
@@ -465,7 +522,8 @@
     drawClock();
     $('time-modal').classList.remove('hidden'); pushLayer('modal');
   }
-  function hideModals() { for (const id of ['time-modal', 'memo-modal', 'week-modal', 'month-modal']) $(id).classList.add('hidden'); editing = null; }
+  const MODALS = ['time-modal', 'memo-modal', 'week-modal', 'month-modal'];
+  function hideModals() { for (const id of MODALS) $(id).classList.add('hidden'); editing = null; memoCtx = null; setTimeout(tryReload, 0); }
   function closeModals() { hideModals(); dropLayer('modal'); }
   function closeMemos() { $('memos-screen').classList.add('hidden'); dropLayer('screen'); }
 
@@ -507,6 +565,7 @@
   // op: { uid, path, kind: 'set'|'edit'|'remove', value? } — 연결될 때까지 멈추는 약속을 돌려준다 (실패하면 던짐)
   async function write(op) {
     op.id = op.id || 'p' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
+    op.at = op.at || Date.now();
     pendingSave(pendingList().filter(x => x.id !== op.id).concat([op]));
     inflight.add(op.id);
     try { return await perform(op); }
@@ -514,23 +573,39 @@
   }
   let replaying = Promise.resolve();
   function replayPending() { replaying = replaying.then(replayNow); }   // 두 프로필이 잇달아 와도 한 번에 하나씩 (안내도 한 번)
+  // 못 보낸 수정·삭제·메모는 7일이 넘으면 보내지 않는다 (2026-12-18) — 오랜만에 연 기기가 그사이 상대가 고친 시각·메모를 옛 값으로
+  // 되돌리지 않게. 새 수면·기상 누름은 며칠이 지나도 보낸다(잃으면 안 되는 기록). 적은 때(at)가 없는 옛 줄은 id 에서 읽는다
+  const OLD_MS = 7 * S.DAY;
+  const opAt = op => op.at || parseInt(String(op.id || '').slice(1, -4), 36) || 0;
   async function replayNow() {
-    const mine = pendingList().filter(x => x.uid === uid && !inflight.has(x.id) && loaded[x.path.startsWith('my-sleep/') ? 'me' : 'dogyeom']);
+    const old = pendingList().filter(x => x.uid === uid && !inflight.has(x.id) && !(x.kind === 'set' && /\/events\//.test(x.path)) && Date.now() - opAt(x) > OLD_MS);
+    if (old.length) {
+      pendingSave(pendingList().filter(x => !old.some(o => o.id === x.id)));
+      toast(`7일 넘게 못 보낸 수정·메모 ${old.length}건은 보내지 않았어요 (그사이 바뀐 것을 덮지 않게)`, 4500);
+    }
+    const prof = x => x.path.startsWith('my-sleep/') ? 'me' : 'dogyeom';
+    // 받아 둔 새 기록(blind)은 그 프로필의 서버 값을 새로 받은 뒤에만 — 다른 프로필의 값이 먼저 와서 거르기 전에 보내면 안 된다
+    const mine = pendingList().filter(x => x.uid === uid && !inflight.has(x.id) && loaded[prof(x)] && (!x.blind || fresh[prof(x)]));
     let n = 0;
     for (const op of mine) {
       if (inflight.has(op.id) || !pendingList().some(x => x.id === op.id)) continue;   // 다른 되살리기가 먼저 보냈다
       try { const r = await write(op); if ((!r || r.committed !== false) && !heldHere.has(op.id)) n++; }   // 수정인데 그사이 지워진 기록이면 조용히 건너뜀
-      catch (e) { toast('저장 실패: ' + (e.code || e.message)); }
+      catch (e) { toast('저장 실패: ' + errText(e), 3500); }
     }
     if (n) toast(`못 보낸 기록 ${n}건을 저장했습니다`);   // 방금 이 화면에서 누른 것(heldHere)은 세지 않는다 — 누를 때마다 뜨면 시끄럽다
   }
 
   /* ---------- 서버 확인 전에 누른 새 기록 (2026-10-16, 위 「폰 사본」 절 설명) ---------- */
   const heldHere = new Set();                              // 이 화면에서 서버 확인 전에 받아 둔 쓰기
+  // fresh: 그 프로필의 서버 값을 「지금 연결에서」 받았는가 (2026-12-18). 화면이 떠 있는 채 연결이 끊겼거나 배경에서 막 돌아온 폰은
+  // loaded 이지만 fresh 가 아니다 — 그동안 상대가 같은 순간을 눌렀을 수 있어, 새 수면·기상은 받아 두었다가(blind) 서버 값을 새로 받은 뒤
+  // settleHeld 로 거르고 보낸다. 수정·삭제·메모는 loaded 면 종전대로 바로 받는다(끊긴 채 고치기)
+  const fresh = { dogyeom: false, me: false };
   const DUP_WIN = 60 * 60 * 1000;
   const isEventSet = (op, w) => op.kind === 'set' && op.uid === uid && op.path.startsWith(paths[w] + '/events/');
   function holdNew(w, op) {
     op.id = 'p' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
+    op.at = Date.now();
     op.blind = 1;
     pendingSave(pendingList().concat([op]));
     heldHere.add(op.id);
@@ -573,9 +648,11 @@
     const base = S.parseYmd($('tm-date').value || S.ymd(recDay));
     const t = base + (hh * 60 + mi) * S.MIN;
     if (!isFinite(t)) return toast('시각을 넣어 주세요');
-    if (t > Date.now() + 5 * S.MIN) return toast('앞으로의 시각은 넣을 수 없습니다');
+    if (t > Date.now() + 5 * S.MIN) return toast('앞으로의 시각은 넣을 수 없습니다' + (!editing.id && base === S.dayStart(Date.now()) ? ' — 어젯밤 기록이면 ‹ 를 눌러 어제 화면에서 넣어 주세요' : ''), 3500);
     const rec = { type: editing.type, t, by: uid || 'demo', at: Date.now() };
     const id = editing.id;
+    const warn = pairWarn(id, rec);
+    if (warn && !confirm(warn + '\n\n그래도 저장할까요?')) return;   // 창은 그대로 둔다 — 시각을 고치거나 취소
     closeModals();
     if (DEMO) { events[id || 'd' + Date.now()] = { ...(events[id] || {}), ...rec }; render(); return; }
     if (!path) return toast('저장할 곳이 아직 준비되지 않았습니다');
@@ -587,10 +664,10 @@
       } else {
         // push 키만 미리 받는다 (쓰기 없음). 로그인 확인 전(ref 없음)엔 같은 모양으로 직접 만든다
         const op = { uid, path: path + '/events/' + (ref ? ref.child('events').push().key : pushKey()), kind: 'set', value: rec };
-        if (!loaded[who]) holdNew(who, op);   // 서버 확인 전 — 받아 두고 서버 값이 오면 보낸다
+        if (!loaded[who] || !fresh[who]) holdNew(who, op);   // 서버 확인 전(또는 연결이 끊겼다 막 돌아온 때) — 받아 두고 서버 값이 오면 보낸다
         else await write(op);
       }
-    } catch (e) { toast('저장 실패: ' + (e.code || e.message)); }
+    } catch (e) { toast('저장 실패: ' + errText(e), 3500); }
   }
   async function deleteEvent() {
     const id = editing && editing.id; if (!id) return;
@@ -598,25 +675,73 @@
     closeModals();
     if (DEMO) { delete events[id]; render(); return; }
     if (!ref) return;
-    try { await write({ uid, path: path + '/events/' + id, kind: 'remove' }); } catch (e) { toast('삭제 실패: ' + (e.code || e.message)); }
+    try { await write({ uid, path: path + '/events/' + id, kind: 'remove' }); } catch (e) { toast('삭제 실패: ' + errText(e), 3500); }
+  }
+
+  /* ---------- 메모 쓰기 (2026-12-18 고침) ----------
+     쓰던 글이 사라지는 길을 막는다: 글을 칠 때마다 기기에 임시 보관(dsleep_memo_drafts — 계정·프로필·날짜별)해 두고, 뒤로 버튼·새 판 새로 고침·
+     앱이 꺼진 뒤에 그 날 메모를 다시 열면 되살린다. 창 바깥을 눌러서는 닫히지 않는다. 「취소」는 글이 바뀌었으면 한 번 묻는다.
+     저장할 날짜는 창을 연 날(자정을 넘겨 저장해도 다음 날 메모가 되지 않게). 글을 다 비우고 저장하면(= 지우기) 한 번 묻는다.
+     서버가 거절하면 창을 다시 열어 글을 돌려준다 */
+  const DRAFTS = 'dsleep_memo_drafts', MEMO_MAX = 5000;
+  const drafts = () => { try { return JSON.parse(LS.get(DRAFTS) || '{}') || {}; } catch (e) { return {}; } };
+  function setDraft(k, text) {
+    const all = drafts(), now = Date.now();
+    for (const x of Object.keys(all)) if (now - ((all[x] && all[x].at) || 0) > 30 * S.DAY) delete all[x];
+    if (text === null) delete all[k]; else all[k] = { text, at: now };
+    LS.set(DRAFTS, Object.keys(all).length ? JSON.stringify(all) : null);
+  }
+  let memoCtx = null;   // { who, key, orig, dk } — 창을 연 때의 프로필·날짜·원래 글·임시 보관 열쇠
+  function openMemo(prefill) {
+    if (notReady()) return;
+    const key = S.ymd(recDay), m = memos[key], orig = m && m.text ? m.text : '';
+    const dk = (uid || 'demo') + '|' + who + '|' + key;
+    let text = orig;
+    const d = drafts()[dk];
+    if (typeof prefill === 'string') text = prefill;
+    else if (d && typeof d.text === 'string' && d.text.trim() !== orig.trim()) { text = d.text; toast('쓰던 글을 되살렸어요'); }
+    const d0 = new Date(recDay);
+    $('memo-modal-date').textContent = `${d0.getMonth() + 1}월 ${d0.getDate()}일 (${WD[d0.getDay()]})`;
+    $('memo-input').value = text;
+    $('memo-modal').classList.remove('hidden'); pushLayer('modal');
+    memoCtx = { who, key, orig, dk };
+    $('memo-input').focus();
+  }
+  function cancelMemo() {
+    const c = memoCtx;
+    if (c && $('memo-input').value.trim() !== c.orig.trim() && !confirm('쓰던 글을 버릴까요?')) return;
+    if (c) setDraft(c.dk, null);
+    closeModals();
   }
   async function saveMemo() {
-    const text = $('memo-input').value.trim(), key = S.ymd(recDay);
+    const c = memoCtx;
+    if (!c) return closeModals();
+    const text = $('memo-input').value.trim(), key = c.key, w = c.who;
+    if (text.length > MEMO_MAX) return toast(`글이 너무 길어요 (${text.length.toLocaleString()}자 — 5,000자까지)`, 3500);
+    if (!text && c.orig.trim() && !confirm('이 날 메모를 지울까요?')) return;
+    setDraft(c.dk, null);
     closeModals();
-    if (DEMO) { memos[key] = text ? { text } : undefined; render(); return; }
-    if (!ref) return;
+    if (text === c.orig.trim()) return;
+    if (DEMO) { store[w].memos[key] = text ? { text } : undefined; render(); return; }
+    if (!refs[w]) return;
     try {
-      if (text) await write({ uid, path: path + '/memos/' + key, kind: 'set', value: { text, by: uid, at: Date.now() } });
-      else await write({ uid, path: path + '/memos/' + key, kind: 'remove' });
-    } catch (e) { toast('저장 실패: ' + (e.code || e.message)); }
+      if (text) await write({ uid, path: paths[w] + '/memos/' + key, kind: 'set', value: { text, by: uid, at: Date.now() } });
+      else await write({ uid, path: paths[w] + '/memos/' + key, kind: 'remove' });
+    } catch (e) {
+      toast('메모를 저장하지 못했어요 — ' + errText(e), 4500);
+      setDraft(c.dk, text);                                  // 쓰던 글은 남긴다 — 다른 창이 떠 있지 않으면 바로 다시 연다
+      if (who === w && MODALS.every(id => $(id).classList.contains('hidden'))) { recDay = S.parseYmd(key); renderRecord(); openMemo(text); }
+    }
   }
 
   /* ---------- 이벤트 연결 ---------- */
   function bind() {
     $('rec-prev').onclick = () => { recDay = S.addDays(recDay, -1); renderRecord(); };
     $('rec-next').onclick = () => { recDay = S.addDays(recDay, 1); renderRecord(); };
-    $('rec-date').onclick = () => { const i = $('rec-date-input'); i.value = S.ymd(recDay); try { i.showPicker(); } catch (e) { i.click(); } };
-    $('rec-date-input').onchange = e => { if (e.target.value) { recDay = S.parseYmd(e.target.value); renderRecord(); } };
+    // 달력으로는 오늘까지만 (2026-12-18 — 앞날 화면에서 쓴 메모가 앞날 날짜로 저장됐다)
+    $('rec-date').onclick = () => { const i = $('rec-date-input'); i.max = S.ymd(Date.now()); i.value = S.ymd(recDay); try { i.showPicker(); } catch (e) { i.click(); } };
+    $('rec-date-input').onchange = e => { if (e.target.value) { recDay = Math.min(S.parseYmd(e.target.value), S.dayStart(Date.now())); renderRecord(); } };
+    $('rec-alert').onclick = () => { const d = Number($('rec-alert').dataset.day); if (d && d !== recDay) { recDay = d; renderRecord(); } };
     document.querySelectorAll('.act[data-type]').forEach(b => b.onclick = () => openTime(b.dataset.type));
     $('open-memos').onclick = openMemos;
     $('memos-back').onclick = closeMemos;
@@ -629,11 +754,18 @@
     $('mm-search').oninput = renderMemos;
     $('memos-list').onclick = e => { const c = e.target.closest('.mcard'); if (c) { recDay = S.parseYmd(c.dataset.key); closeMemos(); show('record'); renderRecord(); } };
     $('rec-events').onclick = e => { if (recentlySwiped($('page-record'))) return; const r = e.target.closest('.ev'); if (r) openTime(null, { id: r.dataset.id, ...events[r.dataset.id] }); };
-    $('memo-edit').onclick = () => { if (notReady()) return; const m = memos[S.ymd(recDay)]; $('memo-input').value = m ? m.text : ''; $('memo-modal').classList.remove('hidden'); pushLayer('modal'); $('memo-input').focus(); };
-    $('memo-text').onclick = () => $('memo-edit').onclick();
+    $('memo-edit').onclick = () => openMemo();
+    $('memo-text').onclick = () => openMemo();
+    $('memo-input').maxLength = MEMO_MAX;
+    $('memo-input').oninput = () => { const c = memoCtx; if (c) setDraft(c.dk, $('memo-input').value.trim() === c.orig.trim() ? null : $('memo-input').value); };
+    $('about-logout').onclick = () => {
+      const n = pendingList().filter(x => x.uid === uid).length;
+      if (!confirm('로그아웃할까요?' + (n ? `\n(못 보낸 기록 ${n}건은 다음에 같은 계정으로 들어오면 보냅니다)` : ''))) return;
+      closeMemos(); firebase.auth().signOut();
+    };
     $('tm-ok').onclick = saveTime; $('tm-cancel').onclick = closeModals; $('tm-del').onclick = deleteEvent;
     bindClock();
-    $('memo-ok').onclick = saveMemo; $('memo-cancel').onclick = closeModals;
+    $('memo-ok').onclick = saveMemo; $('memo-cancel').onclick = cancelMemo;
 
     $('sum-prev').onclick = () => { sumWeek = S.addDays(sumWeek, -7); renderSummary(); };
     $('sum-next').onclick = () => { sumWeek = S.addDays(sumWeek, 7); renderSummary(); };
@@ -650,7 +782,15 @@
     bindWho($('rec-who')); bindWho($('sum-who'));
     swipe($('page-record'), () => $('rec-prev').click(), () => { if (!$('rec-next').disabled) $('rec-next').click(); });
     swipe($('page-summary'), () => $('sum-prev').click(), () => { if (!$('sum-next').disabled) $('sum-next').click(); });
-    document.querySelectorAll('.modal').forEach(m => m.addEventListener('click', e => { if (e.target === m) closeModals(); }));
+    // 창 바깥을 누르면 닫는다 — 메모 창만 빼고(쓰던 글이 사라졌다, 2026-12-18)
+    document.querySelectorAll('.modal').forEach(m => m.addEventListener('click', e => { if (e.target === m && m.id !== 'memo-modal') closeModals(); }));
+    // 자판이 올라오면 창을 보이는 높이에 맞춘다 (2026-12-18 사용자: 자판이 메모 창의 저장·취소를 가린다). viewport 의 interactive-widget=resizes-content 가
+    // 안 먹는 브라우저에서도 되게 보이는 영역(visualViewport)을 직접 읽어 --vvh·--vvt 로 넘긴다 (css .modal)
+    const vv = window.visualViewport;
+    if (vv) {
+      const fit = () => { const st = document.documentElement.style; st.setProperty('--vvh', Math.round(vv.height) + 'px'); st.setProperty('--vvt', Math.round(vv.offsetTop) + 'px'); };
+      vv.addEventListener('resize', fit); vv.addEventListener('scroll', fit); fit();
+    }
     // 자는 중 시간이 흐르도록 1분마다 다시 그림. 배경에서 돌아올 때도(타이머는 배경에서 멈춘다) 바로 다시 그린다
     // 자는 중인 기록이 없으면 날이 바뀔 때만 (4천 건 다시 계산을 매분 하지 않게, 2026-10-16)
     const tick = () => { if (document.hidden) return; const nd = followToday(); if (nd || sess.some(x => x.open)) render(); };
@@ -683,6 +823,8 @@
   function showApp() { $('auth-screen').classList.add('hidden'); $('app').classList.remove('hidden'); }
 
   /* ---------- 로그인·데이터 ---------- */
+  const noResume = () => document.documentElement.classList.remove('resuming');   // 「불러오는 중…」 대신 로그인 버튼을 보이게 (js/head.js 가 붙인 표시)
+  let watching = false, recheckNow = () => {}, conn = false, everConn = false;   // conn: 지금 서버와 이어져 있나 (.info/connected)
   function initFirebase() {
     firebase.initializeApp(firebaseConfig);
     const auth = firebase.auth();
@@ -692,7 +834,7 @@
     const setStatus = m => $('auth-status').textContent = m || '';
     const setError = m => $('auth-error').textContent = m || '';
 
-    // 부부가계부처럼 이메일·비밀번호로 (아내 계정은 네이버 메일이라 구글 로그인이 안 된다 — 2026-10-01)
+    // 부부가계부처럼 이메일·비밀번호로 (구글 계정이 아닌 가족 계정은 구글 로그인이 안 된다 — 2026-10-01)
     $('auth-form').onsubmit = async ev => {
       ev.preventDefault();
       setError(''); setStatus('로그인 중…');
@@ -720,9 +862,10 @@
       if (!user) {
         try { localStorage.removeItem('dsleep_signed_in'); } catch (e) {}
         dropCache();
-        $('auth-screen').classList.remove('resuming', 'hidden'); $('app').classList.add('hidden'); setStatus(''); return;
+        noResume(); $('auth-screen').classList.remove('hidden'); $('app').classList.add('hidden'); setStatus(''); email = null; return;
       }
       mark('로그인');
+      email = user.email || null;
       if (cached && cached.uid !== user.uid) { dropCache(); location.reload(); return; }   // 다른 계정의 사본이 보이고 있었다
       uid = user.uid;
       setStatus('불러오는 중…');
@@ -738,20 +881,46 @@
         for (const w of ['dogyeom', 'me']) refs[w] = firebase.database().ref(paths[w]);
         applyWho();
         let first = true;
-        const onErr = e => { $('auth-screen').classList.remove('resuming'); setStatus(''); setError('불러오기 실패: ' + (e.code || e.message)); auth.signOut(); };
+        const onErr = e => { noResume(); setStatus(''); setError('불러오기 실패: ' + errText(e)); auth.signOut(); };
         // 두 프로필을 다 구독해 둔다 — 전환이 즉시 되고, 내 기록은 작아서 부담이 없다
-        for (const w of ['dogyeom', 'me']) {
-          refs[w].child('events').on('value', s => {
+        const subs = {};
+        const subEvents = w => {
+          const r = refs[w].child('events');
+          if (subs[w]) r.off('value', subs[w]);                       // 다시 걸면 서버에서 새로 받는다 (아래 recheck)
+          subs[w] = r.on('value', s => {
             const server = s.val() || {};
-            if (!loaded[w]) settleHeld(w, store[w].events, server);   // 서버 확인 전에 누른 것 중 상대가 먼저 넣은 같은 기록은 버린다
+            const live = !(everConn && !conn);                        // 끊긴 동안 울리는 것은 이 기기의 쓰기가 되비친 것이지 서버 값이 아니다
+            if (!fresh[w] && live) settleHeld(w, store[w].events, server);   // 서버 확인 전에 누른 것 중 상대가 먼저 넣은 같은 기록은 버린다
             const next = withPending(w, server);
             const same = sameEvents(store[w].events, next);           // 사본과 같으면 다시 그리지 않는다 (2026-10-16)
             store[w].events = next;
             if (w === who) { events = next; if (!same || !drawn) render(); }
             if (first && w === 'dogyeom') { first = false; showApp(); setStatus(''); mark('기록'); }
-            if (!loaded[w]) { loaded[w] = true; updateStale(); replayPending(); }   // 지난번에 못 보낸 쓰기·방금 받아 둔 쓰기를 지금
+            const was = fresh[w]; if (live) fresh[w] = true;
+            if (!loaded[w]) { loaded[w] = true; updateStale(); replayPending(); }
+            else if (!was && fresh[w]) replayPending();               // 지난번에 못 보낸 쓰기·방금 받아 둔 쓰기를 지금
             if (!same) saveCacheSoon();
           }, w === 'dogyeom' ? onErr : () => {});
+        };
+        // 서버 값을 새로 확인 (2026-12-18): 연결이 끊겼다 돌아왔거나, 1분 넘게 가려졌다 다시 보일 때. 그 사이에 누른 새 기록은 받아 두었다가
+        // 새 값이 온 뒤 거르고 보낸다 — 화면이 떠 있는 채 끊긴 사이 두 사람이 같은 순간을 눌러 두 건이 되던 것
+        const recheck = () => { fresh.dogyeom = fresh.me = false; for (const w of ['dogyeom', 'me']) subEvents(w); };
+        if (!watching) {
+          watching = true;
+          let lost = false, hiddenAt = 0;
+          firebase.database().ref('.info/connected').on('value', s => {
+            conn = s.val() === true;
+            if (conn) { if (lost) { lost = false; recheckNow(); } everConn = true; }
+            else if (everConn) { lost = true; fresh.dogyeom = fresh.me = false; }
+          });
+          document.addEventListener('visibilitychange', () => {
+            if (document.hidden) hiddenAt = Date.now();
+            else if (hiddenAt && Date.now() - hiddenAt > 60 * 1000 && !lost) recheckNow();
+          });
+        }
+        recheckNow = recheck;
+        for (const w of ['dogyeom', 'me']) {
+          subEvents(w);
           refs[w].child('memos').on('value', s => { store[w].memos = s.val() || {}; if (w === who) { memos = store[w].memos; renderRecord(); renderMemos(); } saveCacheSoon(); });
         }
         // 생년월일 설정값 — 못 읽어도(값 없음·권한) 앱은 그대로 돌고 나이 칸만 빈다
@@ -765,8 +934,9 @@
         try { localStorage.setItem('dsleep_signed_in', '1'); } catch (e) {}
       } catch (e) {
         setStatus('');
-        $('auth-screen').classList.remove('resuming');
+        noResume();
         if (e.message === 'no-household') setError(`이 계정은 가구에 속해 있지 않습니다.\n부부가계부 앱에서 초대코드로 먼저 참여해 주세요.\n(${user.email})`);
+        else if (/network|offline|disconnect/i.test(String(e.code || e.message))) setError('인터넷 연결을 확인한 뒤 다시 로그인해 주세요');
         else setError(`접근 권한이 없습니다 (${user.email}): ` + (e.code || e.message));
         await auth.signOut();
       }
@@ -784,7 +954,7 @@
     }
     store.me.memos[S.ymd(S.addDays(d, -2))] = { text: '밤에 폰을 안 봤더니 금방 잠들었다.' };
     events = store.dogyeom.events; memos = store.dogyeom.memos;   // 아래 예시는 도겸 쪽
-    { const b = new Date(d); b.setFullYear(b.getFullYear() - 6); b.setMonth(b.getMonth() - 4); b.setDate(b.getDate() - 9); applyBirth(S.ymd(b.getTime())); }   // 예시용으로 지어낸 날짜 (오늘에서 6년 4개월 9일 전)
+    { const b = new Date(d); b.setFullYear(b.getFullYear() - 5); b.setMonth(b.getMonth() - 2); b.setDate(b.getDate() - 20); applyBirth(S.ymd(b.getTime())); }   // 예시용으로 지어낸 날짜 (오늘에서 5년 2개월 20일 전 — 실제와 무관)
     for (let k = 9; k >= 1; k--) {
       const day = S.addDays(d, -k);
       events['s' + n++] = { type: 'sleep', t: day + 22 * H + (k % 3) * 20 * 60 * 1000 };
@@ -796,6 +966,24 @@
     memos[S.ymd(S.addDays(d, -5))] = { text: '태권도에서 발차기를 칭찬받았다.\n저녁에 뺄셈 게임 1000 단계 성공.' };
     memos['2026-08-15'] = { text: '할머니 댁에서 혼자 양치하고 잤다.' };
     applyWho(); render(); showApp();
+  }
+
+  /* ---------- 서비스워커 · 새 판 (2026-12-18 — index.html 의 줄 안 스크립트에서 옮김) ----------
+     새 판이 깔리면(controllerchange) 한 번 새로 고친다. 첫 설치 때의 신호는 건너뛴다(로그인 칸에 치던 것이 지워졌다, 2026-10-13).
+     창이 열려 있거나 글 칸에 있으면 끝난 뒤에 — 메모를 쓰는 중에 화면이 새로 고쳐지지 않게 */
+  let wantReload = false;
+  const busy = () => MODALS.some(id => !$(id).classList.contains('hidden')) || /^(INPUT|TEXTAREA|SELECT)$/.test((document.activeElement || {}).tagName || '');
+  function tryReload() { if (wantReload && !busy()) { wantReload = false; location.reload(); } }
+  if ('serviceWorker' in navigator) {
+    navigator.serviceWorker.register('sw.js').catch(() => {});
+    let controlled = !!navigator.serviceWorker.controller, asked = false;
+    navigator.serviceWorker.addEventListener('controllerchange', () => {
+      if (!controlled) { controlled = true; return; }
+      if (asked) return;
+      asked = true; wantReload = true; tryReload();
+    });
+    setInterval(tryReload, 15 * 1000);
+    document.addEventListener('focusout', () => setTimeout(tryReload, 300));
   }
 
   bind();

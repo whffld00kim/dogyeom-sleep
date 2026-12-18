@@ -18,13 +18,14 @@ button { font: inherit; color: inherit; background: none; border: 0; cursor: poi
 .auth-sub { color: var(--dim); font-size: 14px; }
 .auth-form { display: flex; flex-direction: column; gap: 10px; margin: 20px auto 0; width: min(300px, 80vw); }
 .auth-form input { background: var(--panel2); color: inherit; border: 1px solid var(--line); border-radius: 12px; padding: 12px 14px; font-size: 16px; }
-.btn-email { background: var(--pink); color: #fff; padding: 14px 28px; border-radius: 28px; font-weight: 700; }
+.btn-email { background: #c2415b; color: #fff; padding: 14px 28px; border-radius: 28px; font-weight: 700; }
 .auth-or { margin: 16px 0 0; color: var(--dim); font-size: 13px; }
 .btn-google { margin-top: 10px; background: transparent; color: var(--dim); border: 1px solid var(--line); padding: 12px 24px; border-radius: 28px; font-weight: 600; }
 .auth-status { margin-top: 14px; color: var(--dim); }
 .auth-error { margin-top: 10px; color: #ff8a8a; white-space: pre-line; font-size: 14px; }
-.auth.resuming .btn-google, .auth.resuming .auth-sub, .auth.resuming .auth-form, .auth.resuming .auth-or { display: none; }
-.auth.resuming .auth-status:empty::after { content: '불러오는 중…'; }
+.resuming .auth .btn-google, .resuming .auth .auth-sub, .resuming .auth .auth-form, .resuming .auth .auth-or { display: none; }
+.resuming .auth .auth-status:empty::after { content: '불러오는 중…'; }
+::placeholder { color: #a8a8a8; opacity: 1; }
 
 /* 틀 */
 #app { height: 100dvh; display: flex; flex-direction: column; max-width: 760px; margin: 0 auto; }
@@ -133,8 +134,8 @@ button { font: inherit; color: inherit; background: none; border: 0; cursor: poi
 .tab.active .tab-ico { filter: none; opacity: 1; }
 
 /* 모달 */
-.modal { position: fixed; inset: 0; background: rgba(0,0,0,.6); display: flex; align-items: center; justify-content: center; z-index: 40; padding: 20px; }
-.sheet { width: 100%; max-width: 420px; display: flex; flex-direction: column; gap: 12px; }
+.modal { position: fixed; left: 0; right: 0; top: var(--vvt, 0px); height: var(--vvh, 100%); background: rgba(0,0,0,.6); display: flex; align-items: center; justify-content: center; z-index: 40; padding: 20px; overflow: hidden; }   /* --vvt·--vvh: 자판을 뺀 보이는 영역 (app.js) */
+.sheet { width: 100%; max-width: 420px; max-height: 100%; min-height: 0; display: flex; flex-direction: column; gap: 12px; }
 .sheet-head { display: flex; align-items: center; justify-content: space-between; background: #555; border-radius: 8px; padding: 10px 16px; font-size: 20px; }
 .sheet-head .ev-icon { width: 46px; height: 46px; font-size: 22px; }
 .sheet-head span:only-child { margin: 6px auto; }
@@ -152,14 +153,14 @@ button { font: inherit; color: inherit; background: none; border: 0; cursor: poi
 .tm-ampm button { background: #444; border: 1px solid #666; color: #ddd; border-radius: 18px; padding: 7px 18px; font-size: 15px; }
 .tm-ampm button.on { background: var(--text); color: #222; border-color: var(--text); font-weight: 600; }
 .tm-act { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
-.tm-act #tm-ok { color: var(--acc); }
+.tm-act #tm-ok { color: #fff; box-shadow: inset 0 -3px 0 var(--acc); }
 .tm-act #tm-del { grid-column: 1 / -1; font-size: 17px; padding: 12px; }
 .big-time { font-size: 56px; background: transparent; color: #fff; border: 0; text-align: center; color-scheme: dark; width: 100%; }
 .tm-date { font-size: 16px; background: #444; color: #fff; border: 1px solid #666; border-radius: 6px; padding: 6px 10px; color-scheme: dark; }
-.sheet-btn { background: #555; border-radius: 8px; padding: 16px; font-size: 20px; color: var(--pink); font-weight: 600; }
+.sheet-btn { background: #4a4a4a; border-radius: 8px; padding: 16px; font-size: 20px; color: #ffc2cc; font-weight: 600; }   /* 글자 대비 4.5 이상 (2026-12-18) */
 .sheet-btn.ok { font-size: 22px; }
 .sheet-btn.danger { color: #ff8a8a; background: #4a3a3a; }
-textarea { width: 100%; background: #333; color: #fff; border: 1px solid #555; border-radius: 8px; padding: 12px; font: inherit; font-size: 16px; resize: vertical; }
+textarea { width: 100%; flex: 0 1 auto; min-height: 72px; background: #333; color: #fff; border: 1px solid #555; border-radius: 8px; padding: 12px; font: inherit; font-size: 16px; resize: vertical; }
 .wk-selects { display: flex; gap: 10px; }
 .wk-selects select { flex: 1; font-size: 18px; padding: 10px; background: #333; color: #fff; border: 1px solid #555; border-radius: 8px; color-scheme: dark; }
 .wk-list { display: flex; flex-direction: column; gap: 8px; max-height: 50vh; overflow-y: auto; }
@@ -196,10 +197,10 @@ textarea { width: 100%; background: #333; color: #fff; border: 1px solid #555; b
 .sync-badge { position: absolute; left: 50%; bottom: calc(100% + 10px); transform: translateX(-50%); background: rgba(60,60,60,.92); color: #ddd; padding: 5px 14px; border-radius: 14px; z-index: 55; font-size: 12px; pointer-events: none; white-space: nowrap; }
 /* 버튼 흐림은 뺐다 — 서버 확인 전에도 새 기록을 받는다 (2026-10-16) */
 .perf { position: fixed; left: 8px; right: 8px; bottom: 4px; z-index: 70; font-size: 11px; color: #9f9; text-align: center; pointer-events: none; }
-.toast { position: fixed; left: 50%; bottom: 90px; transform: translateX(-50%); background: #444; color: #fff; padding: 10px 18px; border-radius: 20px; z-index: 60; font-size: 14px; }
+.toast { position: fixed; left: 16px; right: 16px; bottom: 90px; margin: 0 auto; width: fit-content; max-width: 440px; background: #444; color: #fff; padding: 10px 18px; border-radius: 20px; z-index: 60; font-size: 14px; line-height: 1.4; text-align: center; word-break: keep-all; pointer-events: none; }   /* 누르는 것을 막지 않는다 (2026-12-18) */
 
 /* 태블릿 가로 (갤럭시 탭 S7+ 약 1323×804) — 기록|정리표를 나란히 */
-@media (min-width: 900px) and (orientation: landscape) {
+@media (min-width: 900px) and (orientation: landscape) and (min-device-height: 500px) {   /* 폰을 가로로 돌린 것은 빼고(기기 높이 — 자판이 창을 줄여도 안 바뀐다). app.js WIDE 와 같은 조건 */
   #app { max-width: none; display: grid; grid-template-columns: 1fr 1.25fr; grid-template-rows: 1fr; }
   .page { display: flex !important; height: 100dvh; }
   #page-record { border-right: 1px solid #333; }
@@ -261,3 +262,27 @@ textarea { width: 100%; background: #333; color: #fff; border: 1px solid #555; b
 /* 「2325일」 한 줄 (2026-09-30) */
 .since-n { display: block; white-space: nowrap; font-size: 11px; color: #ddd; }
 .since-n b { font-size: 16px; }
+
+/* ===== 2026-12-18 전체 점검에서 고친 것 ===== */
+/* 기상이 빠진 수면 안내 — 기록 목록 맨 위 한 줄 */
+.rec-alert { display: block; width: 100%; text-align: left; padding: 10px 12px; background: #4a3413; color: #ffe2b0; font-size: 13px; line-height: 1.4; border-bottom: 1px solid #6b4b1c; word-break: keep-all; }
+/* 「기상을 안 눌렀어요 — ○시간째 (합계에서 뺌)」 같은 긴 줄은 접은 화면에서 잘리지 않게 줄을 바꾼다 */
+.ev .dur.live { white-space: normal; min-width: 0; line-height: 1.3; word-break: keep-all; }
+.dur.live.warn { color: #ffb86b; }
+/* 메모 쓰기 창: 날짜 표시 · 저장/취소를 한 줄에 · 자판이 올라와 자리가 모자라면 글 칸이 줄어든다 */
+.memo-head .memo-date { font-size: 14px; color: #ddd; }
+.memo-act { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; flex: none; }
+.sheet-head, .tm-act, .sheet-btn { flex: none; }
+/* 판 번호·계정·로그아웃 — 메모 화면 맨 아래 */
+.about { flex: none; display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 6px 14px calc(6px + env(safe-area-inset-bottom)); border-top: 1px solid var(--line); color: #a8a8a8; font-size: 12px; min-height: 52px; }
+#about-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.about-btn { flex: none; border: 1px solid #666; border-radius: 16px; padding: 0 14px; height: 40px; color: #ddd; font-size: 13px; }
+/* 작은 단추는 보이는 크기 그대로 두고 누르는 자리만 넓힌다 (40 안팎) */
+.today-btn, .rec-top .title-btn, .memo-edit, .tm-ampm button, .who { position: relative; }
+.sum-today { position: absolute; }
+.today-btn::after { content: ''; position: absolute; inset: -6px -6px -13px; }   /* 위는 화면 끝이라 아래로 */
+.rec-top .title-btn::after { content: ''; position: absolute; inset: -3px -10px -8px; }
+.memo-edit::after { content: ''; position: absolute; inset: -4px -2px; }
+.tm-ampm button::after { content: ''; position: absolute; inset: -5px 0; }
+.who::after { content: ''; position: absolute; inset: -6px -12px -3px; }
+.me-on .who::after { display: none; }

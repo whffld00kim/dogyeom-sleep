@@ -48,6 +48,7 @@
   const denied = parts => (cfg.deny || []).some(d => ('/' + parts.join('/') + '/').startsWith('/' + norm(d).join('/') + '/'));   // 시험용: 강제 거부 경로
   function canRead(parts) {
     if (denied(parts)) return false;
+    if (parts[0] === '.info') return true;
     if (parts[0] === 'users') return !!db.uid && parts[1] === db.uid;
     if (parts[0] === 'dogyeom-sleep') return isMember(parts[1], db.uid);
     if (parts[0] === 'my-sleep') return !!db.uid && parts[1] === db.uid;
@@ -98,10 +99,19 @@
   }
   function local() { let t = clone(seen); for (const op of pending) t = applyOp(t, op); return t; }
   function snap(v, key) { v = clone(v); return { key, val: () => clone(v), exists: () => v !== null }; }
+  // .info/connected — 진짜 SDK 처럼 이어지면 true, 끊기면 false 를 알린다 (2026-12-18). 서버 값보다 먼저 알린다
+  function fireInfo() {
+    for (const l of listeners.slice()) {
+      if (l.parts[0] !== '.info') continue;
+      if (!l.started || l.last !== db.online) { l.started = true; l.last = db.online; l.cb(snap(db.online, 'connected')); }
+    }
+  }
   function fire() {
+    fireInfo();
     if (db.online) seen = clone(server);
     const view = local();
     for (const l of listeners.slice()) {
+      if (l.parts[0] === '.info') continue;
       if (!l.started) {
         if (!db.online) continue;
         l.started = true;
@@ -154,7 +164,7 @@
         });
       },
       on(type, cb, errCb) { if (type !== 'value') throw new Error('fake: on(' + type + ')'); listeners.push({ parts, cb, errCb, started: false, last: null }); setTimeout(fire, 0); return cb; },
-      off() { for (let i = listeners.length - 1; i >= 0; i--) if (listeners[i].parts.join('/') === parts.join('/')) listeners.splice(i, 1); },
+      off(type, cb) { for (let i = listeners.length - 1; i >= 0; i--) if (listeners[i].parts.join('/') === parts.join('/') && (!cb || listeners[i].cb === cb)) listeners.splice(i, 1); },
       set: v => enqueue({ kind: 'set', parts, path: '/' + parts.join('/'), value: clean(v) }),
       update: v => enqueue({ kind: 'update', parts, path: '/' + parts.join('/'), value: v }),
       remove: () => enqueue({ kind: 'set', parts, path: '/' + parts.join('/'), value: null }),
@@ -205,7 +215,7 @@
   window.__fake = {
     db: {
       server: () => clone(server), local, log, pending: () => pending.length, uid: () => db.uid, online: () => db.online,
-      goOffline() { db.online = false; },
+      goOffline() { db.online = false; fireInfo(); },
       goOnline() { db.online = true; fire(); flush(); },
       // 상대방 기기의 쓰기 — 서버에 바로 반영. 이 기기는 온라인일 때만 알게 된다
       serverSet(path, value) { server = setAt(server, norm(path), value); if (db.online) fire(); }

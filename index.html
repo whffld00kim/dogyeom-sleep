@@ -2,44 +2,19 @@
 <html lang="ko">
 <head>
   <meta charset="UTF-8" />
-  <script>
-    // 옛 주소(github.io)로 열면 새 주소로 넘긴다 (2026-10-16 — 내 폰·태블릿·아내 폰 모두 새 주소로 여는 것 확인 뒤).
-    // 이 기기에 못 보낸 기록(dsleep_pending)이 남아 있으면 넘기지 않고 앱을 띄워 먼저 보내게 한다 — 그 기록은 옛 주소의 보관함에만 있다.
-    // 보내고 나면 다음에 열 때 넘어간다. 옛 주소의 서비스워커가 저장본을 먼저 보여 주므로 첫 실행은 옛 화면일 수 있다
-    (function () {
-      if (!/\.github\.io$/.test(location.hostname)) return;
-      var pend = null; try { pend = localStorage.getItem('dsleep_pending'); } catch (e) {}
-      if (pend && pend !== '[]') return;
-      location.replace('https://dogyeom-sleep.web.app/' + location.search + location.hash);
-    })();
-  </script>
-  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover, interactive-widget=resizes-content" />
   <meta name="theme-color" content="#1f1f1f" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-title" content="도겸 수면" />
   <title>도겸 수면</title>
   <link rel="manifest" href="manifest.json" />
-  <script>
-    // 탭이면 가로용 설정 파일(manifest-tab.json, "landscape")로 바꿔 끼운다 — 폰·폴드는 manifest.json("natural" = 세로) 그대로 (2026-11-24).
-    // 설치할 때 그 페이지에 걸린 설정 파일의 방향이 설치 앱에 박힌다 → 탭은 열 때부터 가로. 영어 앱에서 먼저 확인(탭 S7+ ✓).
-    // JS 잠금(screen.orientation.lock)은 안드로이드에서 전체 화면일 때만 허락돼 쓰지 않는다. manifest 두 벌 — 이름·아이콘을 고치면 둘 다.
-    // 탭 = 화면 짧은 변 600 이상 + 긴 변/짧은 변 1.3 이상 (폴드 펼침 약 1.1 · 폰 600 미만). 주소에 ?tab=1 / ?tab=0 이면 그 값이 이긴다.
-    // 규칙은 LifeOS apps-internals screen-layout.md 「화면 방향」.
-    (function () {
-      try {
-        var a = Math.min(screen.width, screen.height), b = Math.max(screen.width, screen.height);
-        var q = /[?&]tab=([01])/.exec(location.search);
-        if (q ? q[1] === '1' : (a >= 600 && b / a >= 1.3)) document.querySelector('link[rel="manifest"]').href = 'manifest-tab.json';
-      } catch (e) {}
-    })();
-  </script>
+  <script src="js/head.js?v=20261218"></script>
   <link rel="icon" href="icons/app-any-192.png" />
   <link rel="apple-touch-icon" href="icons/app-any-192.png" />
-  <!-- 로그인 복원에 쓰는 구글 서버 두 곳과 SDK 주소에 미리 연결 (연결 하나에 0.2초쯤, 2026-10-16) -->
+  <!-- 로그인 복원에 쓰는 구글 서버 두 곳에 미리 연결 (연결 하나에 0.2초쯤, 2026-10-16) -->
   <link rel="preconnect" href="https://securetoken.googleapis.com" crossorigin />
   <link rel="preconnect" href="https://identitytoolkit.googleapis.com" crossorigin />
-  <link rel="preconnect" href="https://www.gstatic.com" />
-  <link rel="stylesheet" href="css/style.css?v=20261203" />
+  <link rel="stylesheet" href="css/style.css?v=20261218" />
 </head>
 <body>
 
@@ -60,10 +35,6 @@
     <div id="auth-error" class="auth-error"></div>
   </div>
 </div>
-<script>
-  // 로그인했던 기기면 버튼 대신 "불러오는 중…"을 먼저 보인다 (우리집 가계부와 같은 방식)
-  try { if (localStorage.getItem('dsleep_signed_in') === '1') document.getElementById('auth-screen').classList.add('resuming'); } catch (e) {}
-</script>
 
 <div id="app" class="hidden">
 
@@ -84,6 +55,7 @@
       <div class="strip" id="rec-strip"></div>
       <div class="rec-right">
         <div class="rec-list">
+          <button class="rec-alert hidden" id="rec-alert" type="button"></button>
           <div class="row total-row">
             <span class="ev-icon sleep tiny">🌙</span>
             <span class="total-text" id="rec-total"></span>
@@ -150,6 +122,7 @@
     </div>
   </header>
   <div class="memos-list" id="memos-list"></div>
+  <div class="about"><span id="about-text"></span><button class="about-btn hidden" id="about-logout" type="button">로그아웃</button></div>
 </section>
 
 <!-- 달 고르기 -->
@@ -183,10 +156,12 @@
 <!-- 성장 메모 -->
 <div class="modal hidden" id="memo-modal">
   <div class="sheet">
-    <div class="sheet-head"><span id="memo-modal-title">📖 성장 메모</span></div>
-    <textarea id="memo-input" rows="7" placeholder="오늘 도겸이 이야기"></textarea>
-    <button class="sheet-btn ok" id="memo-ok">저장</button>
-    <button class="sheet-btn" id="memo-cancel">취소</button>
+    <div class="sheet-head memo-head"><span id="memo-modal-title">📖 성장 메모</span><span class="memo-date" id="memo-modal-date"></span></div>
+    <textarea id="memo-input" rows="7" maxlength="5000" placeholder="오늘 도겸이 이야기"></textarea>
+    <div class="memo-act">
+      <button class="sheet-btn ok" id="memo-ok">저장</button>
+      <button class="sheet-btn" id="memo-cancel">취소</button>
+    </div>
   </div>
 </div>
 
@@ -205,22 +180,11 @@
 
 <div class="toast hidden" id="toast"></div>
 
-<script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-app-compat.js"></script>
-<script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-auth-compat.js"></script>
-<script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-database-compat.js"></script>
-<script src="js/sleep.js?v=20261203"></script>
-<script src="js/app.js?v=20261203"></script>
-<script>
-  if ('serviceWorker' in navigator) {
-    navigator.serviceWorker.register('sw.js').catch(() => {});
-    // 새 버전이 활성화되면(controllerchange) 한 번 새로 고친다. 첫 설치 때도 이 신호가 오는데(제어 중인 워커가 없다가 생김)
-    // 그때는 이미 네트워크에서 받은 최신 파일이라 새로 고칠 필요가 없고, 로그인 칸에 입력하던 것만 지워졌다 (2026-10-13)
-    let reloaded = false, controlled = !!navigator.serviceWorker.controller;
-    navigator.serviceWorker.addEventListener('controllerchange', () => {
-      if (!controlled) { controlled = true; return; }
-      if (!reloaded) { reloaded = true; location.reload(); }
-    });
-  }
-</script>
+<!-- Firebase 10.12.2 — 바깥 주소(gstatic)에서 받지 않고 같이 배포한다 (2026-12-18, 확인값은 README) -->
+<script src="vendor/firebase-app-compat.js?v=20261218"></script>
+<script src="vendor/firebase-auth-compat.js?v=20261218"></script>
+<script src="vendor/firebase-database-compat.js?v=20261218"></script>
+<script src="js/sleep.js?v=20261218"></script>
+<script src="js/app.js?v=20261218"></script>
 </body>
 </html>

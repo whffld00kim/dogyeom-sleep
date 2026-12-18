@@ -11,8 +11,8 @@ const html = fs.readFileSync(path.join(ROOT, 'index.html'), 'utf8');
 const sw = fs.readFileSync(path.join(ROOT, 'sw.js'), 'utf8');
 
 test('sw.js 의 CACHE·OWN 과 index.html 의 ?v= 가 같다', () => {
-  const refs = [...html.matchAll(/(?:href|src)="((?:css|js)\/[^"?]+\?v=([^"]+))"/g)].map(m => ({ url: './' + m[1], v: m[2] }));
-  assert.ok(refs.length >= 3, 'index.html 이 css/js 를 ?v= 로 부른다');
+  const refs = [...html.matchAll(/(?:href|src)="((?:css|js|vendor)\/[^"?]+\?v=([^"]+))"/g)].map(m => ({ url: './' + m[1], v: m[2] }));
+  assert.ok(refs.length >= 7, 'index.html 이 css/js 를 ?v= 로 부른다');
   const own = JSON.parse(sw.match(/const OWN = (\[[\s\S]*?\]);/)[1]);
   const cache = sw.match(/const CACHE = '([^']+)'/)[1];
   for (const r of refs) assert.ok(own.includes(r.url), `OWN 에 ${r.url} 이 없다 (있는 것: ${own.filter(u => u.includes('?v=')).join(', ')})`);

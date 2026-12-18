@@ -48,6 +48,23 @@
     return out;
   }
 
+  // 짝 없는 사건의 id 모음 (2026-12-18) — 수면 뒤에 또 수면이면 앞의 수면(기상이 빠졌다 — 그 잠은 합계에서 빠진다),
+  // 앞에 열린 수면이 없는 기상(수면이 빠졌다). 맨 끝에 남은 수면은 「자는 중」이라 짝 없음이 아니다
+  function orphans(events) {
+    const list = Object.entries(events || {})
+      .map(([id, v]) => ({ id, type: v && v.type, t: Number(v && v.t) }))
+      .filter(v => v.t && (v.type === 'sleep' || v.type === 'wake'))
+      .sort((a, b) => a.t - b.t);
+    const out = new Set();
+    let open = null;
+    for (const ev of list) {
+      if (ev.type === 'sleep') { if (open) out.add(open.id); open = ev; }
+      else if (open) open = null;
+      else out.add(ev.id);
+    }
+    return out;
+  }
+
   function dayStart(d) { const x = new Date(d); x.setHours(0, 0, 0, 0); return x.getTime(); }
   function addDays(ms, n) { const x = new Date(ms); x.setDate(x.getDate() + n); return x.getTime(); }
 
@@ -122,16 +139,17 @@
       bad: split.bad.some(b => day0 > dayStart(b.s) && day0 <= dayStart(b.e))
     };
   }
-  function fmtHM(min) { min = Math.round(min); return `${Math.floor(min / 60)}:${String(min % 60).padStart(2, '0')}`; }
+  // 시간 글자는 0 아래로 내려가지 않는다 (2026-12-18 — 몇 분 앞선 시각으로 넣은 수면이 「자는 중 -1시간 -3분」으로 보였다)
+  function fmtHM(min) { min = Math.max(0, Math.round(min)); return `${Math.floor(min / 60)}:${String(min % 60).padStart(2, '0')}`; }
 
   function fmtDur(min) {
-    min = Math.round(min);
+    min = Math.max(0, Math.round(min));
     const h = Math.floor(min / 60), m = min % 60;
     return `${h}시간${m ? ' ' + m + '분' : ''}`;
   }
-  function fmtDur2(min) { min = Math.round(min); return { h: Math.floor(min / 60), m: min % 60 }; }
+  function fmtDur2(min) { min = Math.max(0, Math.round(min)); return { h: Math.floor(min / 60), m: min % 60 }; }
 
-  // 만 나이 "6세 4개월 9일"
+  // 만 나이 「○세 ○개월 ○일」
   function age(dateMs) {
     if (!BIRTH) return '';
     const d = new Date(dateMs);
@@ -149,6 +167,6 @@
   function ymd(ms) { const d = new Date(ms); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; }
   function parseYmd(s) { const [y, m, d] = s.split('-').map(Number); return new Date(y, m - 1, d).getTime(); }
 
-  const api = { MIN, DAY, setBirth, hasBirth, sinceBirth, STALE_H, sessions, dayStart, addDays, dayPieces, dayTotal, splitSleeps, daySleep, fmtDur, fmtDur2, fmtHM, age, weekStart, ymd, parseYmd };
+  const api = { MIN, DAY, setBirth, hasBirth, sinceBirth, STALE_H, BAD_H, sessions, orphans, dayStart, addDays, dayPieces, dayTotal, splitSleeps, daySleep, fmtDur, fmtDur2, fmtHM, age, weekStart, ymd, parseYmd };
   if (typeof module !== 'undefined' && module.exports) module.exports = api; else root.Sleep = api;
 })(typeof window !== 'undefined' ? window : globalThis);

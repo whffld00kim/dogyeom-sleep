@@ -1,4 +1,5 @@
-// Playwright 로 index.html 을 열되, www.gstatic.com 의 Firebase 스크립트를 가짜(fake-firebase.js)로 바꿔 끼운다.
+// Playwright 로 index.html 을 열되, vendor/ 의 Firebase 스크립트를 가짜(fake-firebase.js)로 바꿔 끼운다 (시험 서버가 그 세 파일 자리에 가짜를 내보낸다 —
+// 서비스워커가 받는 것도 가짜라, 시험이 진짜 SDK 로 바깥에 나가지 않는다. 2026-12-18 그전엔 gstatic 주소를 가로챘다).
 'use strict';
 const fs = require('fs');
 const path = require('path');
@@ -35,8 +36,9 @@ const NOW = '2026-10-12T20:00:00+09:00';   // 대부분의 시험이 '지금'으
 
 async function launch() {
   const srv = await start();
-  // gstatic 은 바로 실패하게 (서비스워커가 CDN 을 받으러 갈 때 기다리지 않게). page.route 는 DNS 전에 가로채므로 영향 없다
-  const browser = await chromium.launch({ args: ['--host-resolver-rules=MAP www.gstatic.com ~NOTFOUND'] });
+  srv.overrides.set('/vendor/firebase-app-compat.js', FAKE_SRC);
+  for (const f of ['auth', 'database']) srv.overrides.set(`/vendor/firebase-${f}-compat.js`, '// 가짜 — app-compat 에 다 들어 있다');
+  const browser = await chromium.launch();
   return { srv, browser, close: async () => { await browser.close(); await srv.close(); } };
 }
 
@@ -45,12 +47,11 @@ async function openApp(env, { fake, query = '', viewport = { width: 360, height:
   const context = await env.browser.newContext({ viewport, timezoneId, locale: 'ko-KR', serviceWorkers });
   const page = await context.newPage();
   page.on('pageerror', e => { page.__errors = (page.__errors || []).concat(String(e)); });
+  // 확인 창(confirm)은 기본으로 「확인」 — 뜬 글은 page.__dialogs 에 모은다. 「취소」를 누르는 시험은 page.__answer = false (2026-12-18)
+  page.__dialogs = []; page.__answer = true;
+  page.on('dialog', d => { page.__dialogs.push(d.message()); (page.__answer ? d.accept() : d.dismiss()).catch(() => {}); });
   if (clock) await page.clock.install({ time: clock });
   if (fake) await page.addInitScript(cfg => { window.__FAKE = cfg; }, fake);
-  await page.route('https://www.gstatic.com/firebasejs/**', route => route.fulfill({
-    status: 200, contentType: 'text/javascript',
-    body: route.request().url().endsWith('firebase-app-compat.js') ? FAKE_SRC : '// 가짜 — app-compat 에 다 들어 있다'
-  }));
   await page.goto(env.srv.base + '/' + query);
   return { context, page };
 }

@@ -148,7 +148,7 @@ test('앞으로의 시각은 막는다', () => run({ fake: signedIn() }, async p
   await page.mouse.click(b.x + b.width / 2 + r * Math.cos(ang), b.y + b.height / 2 + r * Math.sin(ang));
   assert.equal((await modalTime(page)).time, '23:00');
   await page.click('#tm-ok');
-  assert.equal(await toastText(page), '앞으로의 시각은 넣을 수 없습니다');
+  assert.match(await toastText(page), /^앞으로의 시각은 넣을 수 없습니다 — 어젯밤 기록이면/);
   assert.equal(Object.keys(await serverEvents(page)).length, 6);
 }));
 
@@ -168,9 +168,12 @@ test('오프라인: 누른 기록은 화면에 바로 보이고 서버엔 아직
   await page.waitForTimeout(300);
   assert.equal(await page.locator('#rec-events .ev').count(), 2, '로컬 반영으로 줄이 보인다');
   assert.equal(Object.keys(await serverEvents(page)).length, 6, '서버엔 아직 없다');
-  assert.equal(await page.evaluate(() => window.__fake.db.pending()), 1);
-  assert.equal((await journal(page)).length, 1, '못 보낸 쓰기가 기기에 적혀 있다');
-  await page.evaluate(() => window.__fake.db.goOnline()); await settle(page);
+  // 끊긴 동안 누른 새 기록은 SDK 에 넘기지 않고 기기에 받아 둔다(blind) — 연결이 돌아와 서버 값을 새로 본 뒤에 보낸다 (2026-12-18)
+  assert.equal(await page.evaluate(() => window.__fake.db.pending()), 0);
+  const j = await journal(page);
+  assert.equal(j.length, 1, '못 보낸 쓰기가 기기에 적혀 있다'); assert.equal(j[0].blind, 1);
+  await page.evaluate(() => window.__fake.db.goOnline());
+  await page.waitForFunction(() => !localStorage.getItem('dsleep_pending'), null, { timeout: 5000 }); await settle(page);
   assert.equal(Object.keys(await serverEvents(page)).length, 7);
   assert.equal(await journal(page), null, '서버가 받으면 저널에서 지운다');
 }));
@@ -195,7 +198,6 @@ test('오프라인에서 누른 기록은 앱을 닫아도 다음에 열 때 같
 
 test('오프라인에서 한 수정·삭제·메모도 다음에 열 때 반영된다', () => run({ fake: signedIn() }, async page => {
   await waitApp(page);
-  page.on('dialog', d => d.accept());
   await page.evaluate(() => window.__fake.db.goOffline());
   await page.click('#rec-events .ev[data-id="e-w2"]'); await page.waitForSelector('#time-modal:not(.hidden)'); await page.click('#tm-del');   // 삭제
   await page.click('#rec-prev');
@@ -229,11 +231,15 @@ test('온라인 저장이 끝나면 저널은 비고, 규칙에 막힌 쓰기도
   await waitApp(page);
   await openNew(page, 'sleep'); await page.click('#tm-ok'); await settle(page);
   assert.equal(await journal(page), null);
-  await page.click('#memo-edit'); await page.fill('#memo-input', 'x'.repeat(5001)); await page.click('#memo-ok');
-  assert.match(await toastText(page), /저장 실패: PERMISSION_DENIED/);
+  // 서버가 메모를 거절하면(규칙) — 한국어로 알리고, 저널에 남기지 않고, 창을 다시 열어 쓰던 글을 돌려준다 (2026-12-18)
+  await page.evaluate(h => { window.__FAKE.deny = [`dogyeom-sleep/${h}/memos`]; }, HID);
+  await page.click('#memo-edit'); await page.fill('#memo-input', '거절될 글'); await page.click('#memo-ok');
+  assert.match(await toastText(page), /메모를 저장하지 못했어요 — 서버가 받지 않았어요/);
   await settle(page);
   assert.equal(await journal(page), null);
   assert.equal(await page.isHidden('#memo-text'), true, '규칙에 막힌 메모는 화면에서도 되돌아간다');
+  assert.equal(await page.isVisible('#memo-modal'), true, '창이 다시 열린다');
+  assert.equal(await page.inputValue('#memo-input'), '거절될 글');
 }));
 
 test('피요로그 기록을 고치면 type 은 남고 src 는 지워져 사람 기록이 된다', () => run({ fake: signedIn() }, async page => {
@@ -252,7 +258,6 @@ test('피요로그 기록을 고치면 type 은 남고 src 는 지워져 사람 
 
 test('삭제: 확인 뒤 remove', () => run({ fake: signedIn() }, async page => {
   await waitApp(page);
-  page.on('dialog', d => d.accept());
   await page.click('#rec-events .ev[data-id="e-w2"]'); await page.waitForSelector('#time-modal:not(.hidden)');
   await page.click('#tm-del'); await settle(page);
   assert.equal('e-w2' in await serverEvents(page), false);
@@ -264,7 +269,8 @@ test('두 사람이 거의 동시에 수면을 누르면 둘 다 남고(덮지 �
   await openNew(page, 'sleep'); await page.click('#tm-ok'); await settle(page);
   await page.evaluate(([p, t]) => window.__fake.db.serverSet(p + '/e-other', { type: 'sleep', t: t, by: 'uid-test-b', at: 2 }), [EV, kst(2026, 10, 12, 20, 0) + 20 * 1000]);
   assert.equal(await page.locator('#rec-events .ev').count(), 3);
-  assert.equal(await page.locator('#rec-events .dur.live').count(), 1, '자는 중 표시는 하나');
+  assert.equal(await page.locator('#rec-events .dur.live:not(.warn)').count(), 1, '자는 중 표시는 하나');
+  assert.match(await page.locator('#rec-events .dur.live.warn').textContent(), /기상 없음/, '앞의 수면은 짝 없는 줄로 표시된다 (2026-12-18)');
   assert.equal(await page.locator('#rec-strip .fill').count(), 1);
 }));
 
@@ -508,13 +514,14 @@ test('도겸 ↔ 나 전환: 머리글 높이가 같아 아래 화면이 오르�
 
 test('옛 주소(github.io)로 열면 새 주소로 넘기고, 못 보낸 기록이 남은 기기는 넘기지 않는다 (2026-10-16)', async () => {
   const html = require('fs').readFileSync(path.join(__dirname, '..', 'index.html'), 'utf8');
+  const head = require('fs').readFileSync(path.join(__dirname, '..', 'js', 'head.js'), 'utf8');   // 넘기는 코드는 js/head.js 에 있다 (2026-12-18)
   for (const pending of [false, true]) {
     const context = await env.browser.newContext({ serviceWorkers: 'block' });
     const page = await context.newPage();
     if (pending) await page.addInitScript(() => { if (location.hostname.endsWith('github.io')) localStorage.setItem('dsleep_pending', '[{"id":"p1"}]'); });
-    await page.route('https://whffld00kim.github.io/**', r => r.request().url().endsWith('/dogyeom-sleep/?me=1') ? r.fulfill({ status: 200, contentType: 'text/html', body: html }) : r.fulfill({ status: 404, body: '' }));
+    await page.route('https://whffld00kim.github.io/**', r => r.request().url().endsWith('/dogyeom-sleep/?me=1') ? r.fulfill({ status: 200, contentType: 'text/html', body: html })
+      : /\/js\/head\.js/.test(r.request().url()) ? r.fulfill({ status: 200, contentType: 'text/javascript', body: head }) : r.fulfill({ status: 404, body: '' }));
     await page.route('https://dogyeom-sleep.web.app/**', r => r.fulfill({ status: 200, contentType: 'text/html', body: '<title>new</title>' }));
-    await page.route('https://www.gstatic.com/**', r => r.fulfill({ status: 404, body: '' }));
     await page.goto('https://whffld00kim.github.io/dogyeom-sleep/?me=1').catch(() => {});
     if (pending) { await page.waitForTimeout(300); assert.match(page.url(), /github\.io\/dogyeom-sleep\//, '못 보낸 기록이 있으면 옛 주소에 머문다'); }
     else { await page.waitForURL('https://dogyeom-sleep.web.app/?me=1', { timeout: 5000 }); }
@@ -576,3 +583,184 @@ test('생년월일은 코드가 아니라 데이터의 설정값에서 온다 �
   assert.equal(await page.textContent('#rec-age'), '6세 8개월 27일', '다시 열면 사본의 값으로 바로 보인다');
   assert.equal(await page.evaluate(() => /Date(d{4}, ?d+, ?d+)/.test(document.documentElement.innerHTML)), false);
 }));
+
+/* ---------- 2026-12-18 전체 점검에서 고친 것 ---------- */
+const memosOf = page => page.evaluate(h => window.__fake.db.server()['dogyeom-sleep'][h].memos || {}, HID);
+// 기상이 빠진 채 날이 바뀐 자료: 10-10 21:00 수면 뒤로 기록이 없다 (오늘은 10-12 20:00)
+const missedWake = () => ({ user: { uid: UID, email: EMAIL }, server: baseServer({ 'dogyeom-sleep': { [HID]: { events: { 'e-s1': { type: 'sleep', t: kst(2026, 10, 10, 21, 0), by: UID, at: 1 } }, memos: {} } } }) });
+
+test('기상이 빠진 수면: 오늘 화면 맨 위에 안내가 뜨고, 누르면 기상을 채울 날(다음 날 아침)로 간다', () => run({ fake: missedWake() }, async page => {
+  await waitApp(page);
+  assert.equal(await page.isVisible('#rec-alert'), true);
+  assert.match(await page.textContent('#rec-alert'), /10월 10일 오후 9:00 수면에 기상이 빠져 있어요 — 눌러서 10월 11일 화면에서 채우기/);
+  await page.click('#rec-alert');
+  assert.equal(await page.textContent('#rec-date'), '2026년 10월 11일 (일)');
+  assert.match(await page.textContent('#rec-alert'), /아래 「기상」으로 일어난 시각을 넣어 주세요/);
+  await openNew(page, 'wake'); await page.click('#tm-ok'); await settle(page);     // 지난 날 기본 07:00
+  assert.deepEqual(page.__dialogs, [], '짝이 맞는 기록은 묻지 않는다');
+  assert.equal(await page.isHidden('#rec-alert'), true, '기상을 채우면 안내가 사라진다');
+  assert.equal((await page.textContent('#rec-total')).replace(/\s/g, ''), '밤10시간0분');
+}));
+
+test('기상이 빠진 채 새 수면을 누르면 저장 전에 알리고, 「취소」면 넣지 않는다 — 짝이 맞는 날엔 안내가 없다', async () => {
+  await run({ fake: missedWake() }, async page => {
+    await waitApp(page);
+    page.__answer = false;
+    await openNew(page, 'sleep'); await page.click('#tm-ok'); await page.waitForTimeout(150);
+    assert.equal(page.__dialogs.length, 1);
+    assert.match(page.__dialogs[0], /10월 10일 오후 9:00 수면에 기상이 없어요[\s\S]*합계에서 빠집니다[\s\S]*그래도 저장할까요/);
+    assert.equal(Object.keys(await serverEvents(page)).length, 1, '취소하면 저장하지 않는다');
+    assert.equal(await page.isVisible('#time-modal'), true, '창은 그대로 — 시각을 고치거나 취소할 수 있다');
+  });
+  await run({ fake: signedIn() }, async page => {
+    await waitApp(page);
+    assert.equal(await page.isHidden('#rec-alert'), true);
+    await openNew(page, 'sleep'); await page.click('#tm-ok'); await settle(page);
+    assert.deepEqual(page.__dialogs, []);
+    page.__answer = false;
+    await openNew(page, 'sleep'); await page.click('#tm-ok'); await page.waitForTimeout(150);   // 수면 뒤 또 수면
+    assert.equal(page.__dialogs.length, 1);
+    await page.click('#tm-cancel');
+    await page.click('#rec-prev'); await openNew(page, 'wake');                                  // 10-11 07:00 기상 — 이미 07:00 기상이 있다 → 기상 뒤 기상
+    await page.click('#tm-ok'); await page.waitForTimeout(150);
+    assert.match(page.__dialogs[1], /짝/);
+    assert.equal(Object.keys(await serverEvents(page)).length, 7);
+  });
+});
+
+test('잠든 시각이 몇 분 앞이어도 「자는 중」 시간이 음수로 보이지 않는다', () => run({ fake: signedIn({ server: baseServer({ 'dogyeom-sleep': { [HID]: { events: { 'e-f': { type: 'sleep', t: kst(2026, 10, 12, 20, 3), by: UID2, at: 1 } }, memos: {} } } }) }) }, async page => {
+  await waitApp(page);
+  const txt = await page.locator('#rec-events .ev .dur.live').textContent();
+  assert.match(txt, /자는 중/); assert.doesNotMatch(txt, /-/);
+}));
+
+test('메모: 쓰던 글은 창 바깥을 눌러도 닫히지 않고, 뒤로 버튼으로 닫혀도 다시 열면 되살아난다. 취소는 한 번 묻는다', () => run({ fake: signedIn() }, async page => {
+  await waitApp(page);
+  await page.click('#memo-edit'); await page.fill('#memo-input', '쓰던 글');
+  assert.match(await page.textContent('#memo-modal-date'), /10월 12일 \(월\)/);
+  await page.mouse.click(5, 5);                                           // 창 바깥
+  assert.equal(await page.isVisible('#memo-modal'), true, '바깥을 눌러도 닫히지 않는다');
+  await page.goBack(); await page.waitForSelector('#memo-modal', { state: 'hidden' });   // 뒤로 버튼
+  await page.click('#memo-edit');
+  assert.equal(await page.inputValue('#memo-input'), '쓰던 글', '다시 열면 되살린다');
+  page.__answer = false; await page.click('#memo-cancel');
+  assert.match(page.__dialogs[0], /쓰던 글을 버릴까요/);
+  assert.equal(await page.isVisible('#memo-modal'), true);
+  page.__answer = true; await page.click('#memo-cancel');
+  assert.equal(await page.isHidden('#memo-modal'), true);
+  await page.click('#memo-edit');
+  assert.equal(await page.inputValue('#memo-input'), '', '버린 글은 되살리지 않는다');
+  assert.deepEqual(await memosOf(page), {});
+}));
+
+test('메모: 자정을 넘겨 저장해도 창을 연 날의 메모가 되고, 5,000자를 넘기면 창을 닫지 않고 알린다', () => run({ fake: signedIn(), clock: '2026-10-12T23:58:00+09:00' }, async page => {
+  await waitApp(page);
+  await page.click('#memo-edit'); await page.fill('#memo-input', '자기 전에 쓴 글');
+  await page.clock.pauseAt('2026-10-13T00:00:30+09:00');
+  await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
+  await page.clock.runFor(60 * 1000);
+  assert.equal(await page.textContent('#rec-date'), '2026년 10월 13일 (화)', '화면은 새 날로 넘어갔다');
+  await page.click('#memo-ok'); await page.clock.runFor(100);
+  assert.deepEqual(Object.keys(await memosOf(page)), ['2026-10-12']);
+  await page.click('#memo-edit');
+  await page.evaluate(() => { document.getElementById('memo-input').value = 'x'.repeat(5001); });   // 글 칸은 5,000자에서 멈춘다(maxlength) — 그래도 넘어온 값이면
+  await page.click('#memo-ok');
+  assert.match(await page.textContent('#toast'), /글이 너무 길어요 \(5,001자/);
+  assert.equal(await page.isVisible('#memo-modal'), true);
+  assert.equal(await page.getAttribute('#memo-input', 'maxlength'), '5000');
+}));
+
+test('메모를 다 비우고 저장하면 지우기 전에 묻고, 「취소」면 그대로 둔다', () => run({ fake: signedIn({ server: baseServer({ 'dogyeom-sleep': { [HID]: { events: sampleEvents(), memos: { '2026-10-12': { text: '있던 메모', by: UID, at: 1 } } } } }) }) }, async page => {
+  await waitApp(page);
+  page.__answer = false;
+  await page.click('#memo-edit'); await page.fill('#memo-input', ''); await page.click('#memo-ok');
+  assert.match(page.__dialogs[0], /이 날 메모를 지울까요/);
+  assert.equal((await memosOf(page))['2026-10-12'].text, '있던 메모');
+}));
+
+test('화면이 떠 있는 채 끊긴 사이 상대가 같은 순간을 눌렀으면, 연결이 돌아온 뒤 두 건이 되지 않는다', () => run({ fake: signedIn() }, async page => {
+  await waitApp(page);
+  await page.evaluate(() => window.__fake.db.goOffline());
+  await openNew(page, 'sleep'); await page.click('#tm-ok'); await page.waitForTimeout(100);     // 내 폰: 20:00 수면 (끊긴 채)
+  await page.evaluate(([p, t]) => window.__fake.db.serverSet(p + '/e-other', { type: 'sleep', t, by: 'uid-test-b', at: 2 }), [EV, kst(2026, 10, 12, 19, 58)]);   // 상대 폰: 19:58 수면
+  await page.evaluate(() => window.__fake.db.goOnline());
+  assert.match(await toastText(page), /다른 기기에서 이미 오후 7:58 수면을 기록해서/);
+  await page.waitForFunction(() => !localStorage.getItem('dsleep_pending'), null, { timeout: 5000 }); await settle(page);
+  const sleeps = Object.values(await serverEvents(page)).filter(v => v.type === 'sleep' && v.t > kst(2026, 10, 12, 12, 0));
+  assert.equal(sleeps.length, 1, '서버엔 상대의 한 건만');
+  assert.equal(await page.locator('#rec-events .ev').count(), 2);
+}));
+
+test('1분 넘게 가려졌다 다시 보이면 서버 값을 새로 확인한다 — 새 값이 오기 전에 누른 기록은 받아 두었다가 확인 뒤에 보낸다', () => run({ fake: signedIn() }, async page => {
+  await waitApp(page);
+  const hide = v => page.evaluate(v => { Object.defineProperty(document, 'hidden', { configurable: true, get: () => v }); document.dispatchEvent(new Event('visibilitychange')); }, v);
+  await hide(true); await page.clock.runFor(30 * 1000);
+  // 30초만 가려졌으면 새로 확인하지 않는다 — 누르면 바로 보낸다
+  const press = () => page.evaluate(() => {
+    Object.defineProperty(document, 'hidden', { configurable: true, get: () => false }); document.dispatchEvent(new Event('visibilitychange'));
+    document.querySelector('.act[data-type="sleep"]').click(); document.getElementById('tm-ok').click();
+    return JSON.parse(localStorage.getItem('dsleep_pending') || '[]').map(x => x.blind || 0);
+  });
+  assert.deepEqual(await press(), [0], '짧게 가려졌다 돌아오면 종전대로 바로 보낸다');
+  await settle(page);
+  await page.click('#rec-events .ev:last-child'); await page.waitForSelector('#time-modal:not(.hidden)'); await page.click('#tm-del'); await settle(page);
+  await hide(true); await page.clock.runFor(90 * 1000);
+  assert.deepEqual(await press(), [1], '오래 가려졌다 돌아온 직후에 누른 것은 받아 둔다');
+  await page.waitForFunction(() => !localStorage.getItem('dsleep_pending'), null, { timeout: 5000 }); await settle(page);
+  assert.equal(Object.keys(await serverEvents(page)).length, 7, '서버 값을 새로 받은 뒤에 보낸다');
+}));
+
+test('7일 넘게 못 보낸 수정·메모는 보내지 않고 알린다 — 새 수면·기상 누름은 며칠이 지나도 보낸다', () => run({ fake: signedIn() }, async page => {
+  await waitApp(page);
+  const old = Date.parse('2026-10-01T09:00:00+09:00');
+  await page.evaluate(([uid, ev, hid, old, t]) => localStorage.setItem('dsleep_pending', JSON.stringify([
+    { uid, path: `dogyeom-sleep/${hid}/memos/2026-10-01`, kind: 'set', value: { text: '옛 메모', by: uid, at: old }, id: 'pold1aaaa', at: old },
+    { uid, path: `${ev}/e-w2`, kind: 'remove', id: 'pold2aaaa', at: old },
+    { uid, path: `${ev}/-oldpress000000000001`, kind: 'set', value: { type: 'sleep', t, by: uid, at: old }, id: 'pold3aaaa', at: old }
+  ])), [UID, EV, HID, old, kst(2026, 10, 1, 21, 0)]);
+  await reopen(page, (await serverState(page)));
+  assert.match(await page.textContent('#toast'), /7일 넘게 못 보낸 수정·메모 2건은 보내지 않았어요|못 보낸 기록 1건을 저장했습니다/);
+  const evs = await serverEvents(page);
+  assert.equal('e-w2' in evs, true, '옛 삭제는 보내지 않는다');
+  assert.equal(evs['-oldpress000000000001'].type, 'sleep', '새 누름은 보낸다');
+  assert.deepEqual(await memosOf(page), {});
+  assert.equal(await journal(page), null);
+}));
+
+test('달력으로는 오늘까지만 고를 수 있다', () => run({ fake: signedIn() }, async page => {
+  await waitApp(page);
+  await page.evaluate(() => { const i = document.getElementById('rec-date-input'); i.showPicker = () => {}; });
+  await page.click('#rec-date');
+  assert.equal(await page.getAttribute('#rec-date-input', 'max'), '2026-10-12');
+  await page.evaluate(() => { const i = document.getElementById('rec-date-input'); i.value = '2026-11-20'; i.dispatchEvent(new Event('change')); });
+  assert.equal(await page.textContent('#rec-date'), '2026년 10월 12일 (월)', '앞날을 넣어도 오늘에 머문다');
+}));
+
+test('폰을 가로로 돌려도 태블릿 2단이 되지 않는다 (기기 높이 500 미만) — 태블릿 가로는 2단', async () => {
+  for (const [viewport, two] of [[{ width: 915, height: 412 }, false], [{ width: 1323, height: 804 }, true]]) {
+    await run({ fake: signedIn(), viewport }, async page => {
+      await waitApp(page);
+      assert.equal(await page.isVisible('.tabbar'), !two);
+      assert.equal(await page.isVisible('#page-summary'), two);
+    });
+  }
+});
+
+test('판 번호·계정·로그아웃이 메모 화면 아래에 있고, 로그아웃하면 로그인 화면으로 간다', () => run({ fake: signedIn() }, async page => {
+  await waitApp(page);
+  await page.click('#open-memos');
+  const ver = require('fs').readFileSync(path.join(__dirname, '..', 'sw.js'), 'utf8').match(/const CACHE = 'dsleep-v([^']+)'/)[1];
+  assert.equal(await page.textContent('#about-text'), `판 ${ver} · ${EMAIL}`, 'app.js APP_VER 가 sw.js CACHE 와 같다');
+  await page.click('#about-logout');
+  assert.match(page.__dialogs[0], /로그아웃할까요/);
+  await page.waitForSelector('#auth-screen:not(.hidden)');
+  assert.equal(await page.isVisible('#auth-form'), true);
+}));
+
+test('index.html 에 줄 안 스크립트·바깥 스크립트가 없다 (응답 머리 script-src 가 막는다)', () => {
+  const html = require('fs').readFileSync(path.join(__dirname, '..', 'index.html'), 'utf8');
+  const tags = [...html.matchAll(/<script\b([^>]*)>([\s\S]*?)<\/script>/g)];
+  assert.ok(tags.length >= 6);
+  for (const t of tags) { assert.match(t[1], /\bsrc="(?:js|vendor)\/[^"]+"/, '같은 출처 파일만: ' + t[0].slice(0, 80)); assert.equal(t[2].trim(), ''); }
+  assert.doesNotMatch(html, /\son[a-z]+\s*=\s*["']/i, '줄 안 이벤트 속성도 없다');
+});
