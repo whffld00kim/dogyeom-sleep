@@ -8,13 +8,13 @@
   <meta name="apple-mobile-web-app-title" content="도겸 수면" />
   <title>도겸 수면</title>
   <link rel="manifest" href="manifest.json" />
-  <script src="js/head.js?v=20261218"></script>
+  <script src="js/head.js?v=20261219"></script>
   <link rel="icon" href="icons/app-any-192.png" />
   <link rel="apple-touch-icon" href="icons/app-any-192.png" />
   <!-- 로그인 복원에 쓰는 구글 서버 두 곳에 미리 연결 (연결 하나에 0.2초쯤, 2026-10-16) -->
   <link rel="preconnect" href="https://securetoken.googleapis.com" crossorigin />
   <link rel="preconnect" href="https://identitytoolkit.googleapis.com" crossorigin />
-  <link rel="stylesheet" href="css/style.css?v=20261218" />
+  <link rel="stylesheet" href="css/style.css?v=20261219" />
 </head>
 <body>
 
@@ -55,6 +55,7 @@
       <div class="strip" id="rec-strip"></div>
       <div class="rec-right">
         <div class="rec-list">
+          <div class="tz-note hidden" id="tz-note"></div>
           <button class="rec-alert hidden" id="rec-alert" type="button"></button>
           <div class="row total-row">
             <span class="ev-icon sleep tiny">🌙</span>
@@ -143,6 +144,7 @@
       <div class="tm-hm"><button id="tm-h" class="on">7</button>:<button id="tm-m">30</button></div>
       <svg id="tm-dial" class="tm-dial" viewBox="0 0 250 250"></svg>
       <div class="tm-ampm"><button id="tm-am">오전</button><button id="tm-pm">오후</button></div>
+      <div class="tm-tz hidden" id="tm-tz"></div>
       <input type="hidden" id="tm-time" /><input type="hidden" id="tm-date" />
     </div>
     <div class="tm-act">
@@ -179,12 +181,14 @@
 </div>
 
 <div class="toast hidden" id="toast"></div>
+<!-- 방금 누른 기록 되돌리기 (2026-12-19) -->
+<div class="undo hidden" id="undo" role="status"><span id="undo-text"></span><button id="undo-btn" type="button">되돌리기</button></div>
 
 <!-- Firebase 10.12.2 — 바깥 주소(gstatic)에서 받지 않고 같이 배포한다 (2026-12-18, 확인값은 README) -->
-<script src="vendor/firebase-app-compat.js?v=20261218"></script>
-<script src="vendor/firebase-auth-compat.js?v=20261218"></script>
-<script src="vendor/firebase-database-compat.js?v=20261218"></script>
-<script src="js/sleep.js?v=20261218"></script>
-<script src="js/app.js?v=20261218"></script>
+<script src="vendor/firebase-app-compat.js?v=20261219"></script>
+<script src="vendor/firebase-auth-compat.js?v=20261219"></script>
+<script src="vendor/firebase-database-compat.js?v=20261219"></script>
+<script src="js/sleep.js?v=20261219"></script>
+<script src="js/app.js?v=20261219"></script>
 </body>
 </html>

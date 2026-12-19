@@ -172,3 +172,39 @@ test('만 나이·주 시작·날짜 문자열', () => {
   assert.equal(S.sinceBirth(S.dayStart(at(2026, 10, 13))), 2463);
   S.setBirth(null);
 });
+
+// 2026-12-19: 날짜·시각은 기기 시간대가 아니라 한국 시각 — 다른 시간대의 프로세스에서 돌려도 값이 같다
+test('기기 시간대가 달라도 같은 값이 나온다', () => {
+  const { execFileSync } = require('child_process');
+  const file = require('path').join(__dirname, '..', 'js', 'sleep.js');
+  const code = `
+    const S = require(${JSON.stringify(file)}); S.setBirth('2020-01-15');
+    const H = 3600e3, K = (y, m, d, hh, mm) => Date.UTC(y, m - 1, d, hh || 0, mm || 0) - 9 * H;
+    const now = K(2026, 10, 12, 20, 0);
+    const ev = { a: { type: 'sleep', t: K(2026, 10, 10, 21, 0) }, b: { type: 'wake', t: K(2026, 10, 11, 7, 0) }, c: { type: 'sleep', t: K(2026, 10, 11, 13, 0) }, d: { type: 'wake', t: K(2026, 10, 11, 14, 30) },
+      e: { type: 'sleep', t: K(2026, 10, 11, 23, 50) }, f: { type: 'wake', t: K(2026, 10, 12, 0, 20) }, g: { type: 'sleep', t: K(2026, 10, 12, 0, 40) }, h: { type: 'wake', t: K(2026, 10, 12, 6, 50) }, i: { type: 'sleep', t: K(2026, 10, 12, 19, 30) } };
+    const ss = S.sessions(ev, now), sp = S.splitSleeps(ss), days = [K(2026, 10, 10), K(2026, 10, 11), K(2026, 10, 12), K(2026, 10, 13)];
+    console.log(JSON.stringify({ dayStart: [S.dayStart(now), S.dayStart(K(2026, 10, 12, 0, 0)), S.dayStart(K(2026, 10, 12, 23, 59))], week: S.weekStart(now), ymd: [S.ymd(now), S.ymd(K(2026, 1, 1, 0, 0)), S.ymd(K(2025, 12, 31, 23, 59))],
+      parse: S.parseYmd('2026-10-05'), add: S.addDays(K(2026, 10, 31), 1), age: [S.age(now), S.age(K(2026, 3, 1)), S.age(K(2026, 1, 15))], since: S.sinceBirth(S.dayStart(now)), parts: [S.parts(now), S.parts(K(2026, 2, 28, 23, 59)), S.parts(K(2024, 2, 29, 0, 0))],
+      at: [S.at(2026, 13, 1), S.at(2026, 3, 0), S.at(2026, 10, 12, 20, 0)], split: sp, daySleep: days.map(d => S.daySleep(sp, d)), pieces: days.map(d => S.dayPieces(ss, d)), birthBad: [S.setBirth('2021-02-31'), S.setBirth('2020-02-29')] }));`;
+  const run = tz => execFileSync(process.execPath, ['-e', code], { env: { ...process.env, TZ: tz }, encoding: 'utf8' });
+  const seoul = run('Asia/Seoul'), v = JSON.parse(seoul);
+  assert.equal(v.dayStart[0], at(2026, 10, 12)); assert.equal(v.dayStart[1], at(2026, 10, 12)); assert.equal(v.dayStart[2], at(2026, 10, 12));
+  assert.equal(v.week, at(2026, 10, 11)); assert.deepEqual(v.ymd, ['2026-10-12', '2026-01-01', '2025-12-31']);
+  assert.deepEqual(v.parts[0], { y: 2026, mo: 10, d: 12, wd: 1, h: 20, mi: 0 }); assert.deepEqual(v.parts[2], { y: 2024, mo: 2, d: 29, wd: 4, h: 0, mi: 0 });
+  assert.deepEqual(v.at, [at(2027, 1, 1), at(2026, 2, 28), at(2026, 10, 12, 20, 0)], '넘치는 달·0일');
+  assert.deepEqual(v.birthBad, [false, true]);
+  assert.equal(v.split.nights.length, 3, '10일 밤 · 11일 밤 · 지금 자는 중'); assert.equal(v.split.nights[1].wakes, 1, '자정 앞뒤로 깼다 다시 잔 밤은 한 밤'); assert.equal(v.split.naps.length, 1);
+  for (const tz of ['Asia/Ho_Chi_Minh', 'America/Los_Angeles', 'America/New_York', 'UTC', 'Asia/Kolkata', 'Pacific/Auckland', 'Europe/London']) assert.equal(run(tz), seoul, tz);
+});
+
+test('aheadMin: 기기 시각과 한국 시각의 차이(분) — 한국이 빠르면 +', () => {
+  const { execFileSync } = require('child_process');
+  const file = require('path').join(__dirname, '..', 'js', 'sleep.js');
+  const run = tz => execFileSync(process.execPath, ['-e', `const S = require(${JSON.stringify(file)}); console.log([S.aheadMin(Date.UTC(2026, 9, 12)), S.aheadMin(Date.UTC(2026, 0, 12))].join(','))`], { env: { ...process.env, TZ: tz }, encoding: 'utf8' }).trim();
+  assert.equal(run('Asia/Seoul'), '0,0');
+  assert.equal(run('Asia/Ho_Chi_Minh'), '120,120');
+  assert.equal(run('Asia/Kolkata'), '210,210');
+  assert.equal(run('America/Los_Angeles'), '960,1020', '서머타임이 있는 곳은 철마다 다르다');
+  assert.equal(run('Pacific/Auckland'), '-240,-240');
+});

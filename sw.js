@@ -1,20 +1,20 @@
 // 도겸 수면 — 저장된 사본으로 먼저 열고 뒤에서 새 파일로 캐시를 바꿔 둔다 (다른 웹앱과 같은 틀, 2026-09-30)
 // ⚠ index.html이 부르는 파일을 바꾸면 CACHE 버전과 OWN 목록을 같이 고친다.
 // 2026-12-18: Firebase 라이브러리를 vendor/ 로 같이 배포 — 바깥 주소(CDN)는 더 받지도 저장하지도 않는다(같은 출처의 정상 응답만 저장)
-const CACHE = 'dsleep-v20261218';
+const CACHE = 'dsleep-v20261219';
 const OWN = [
   "./",
   "./index.html",
   "./manifest.json",
   "./manifest-tab.json",
   "./icons/app-any-192.png",
-  "./css/style.css?v=20261218",
-  "./js/head.js?v=20261218",
-  "./vendor/firebase-app-compat.js?v=20261218",
-  "./vendor/firebase-auth-compat.js?v=20261218",
-  "./vendor/firebase-database-compat.js?v=20261218",
-  "./js/sleep.js?v=20261218",
-  "./js/app.js?v=20261218"
+  "./css/style.css?v=20261219",
+  "./js/head.js?v=20261219",
+  "./vendor/firebase-app-compat.js?v=20261219",
+  "./vendor/firebase-auth-compat.js?v=20261219",
+  "./vendor/firebase-database-compat.js?v=20261219",
+  "./js/sleep.js?v=20261219",
+  "./js/app.js?v=20261219"
 ];
 
 self.addEventListener('install', e => {

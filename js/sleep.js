@@ -8,19 +8,31 @@
 (function (root) {
   'use strict';
   const MIN = 60 * 1000, DAY = 24 * 60 * MIN;
+  // ── 날짜·시각은 기기의 시간대가 아니라 **한국 시각(UTC+9)** 으로 센다 (2026-12-19) ──
+  // 전엔 기기 시간대를 그대로 써서, 해외(예: 2시간 느린 곳)에서 열면 지난 기록이 전부 2시간씩 당겨져 보이고 날짜·밤잠/낮잠 구분까지 달라졌다
+  // (집에 있는 기기와 서로 다른 화면). 한국은 서머타임이 없어(1988년 뒤) 고정 9시간이면 된다 — 그래서 하루는 늘 24시간이다.
+  // parts(ms) = 그 순간의 한국 달력·시계 칸, at(년, 월, 일, 시, 분) = 한국 시각 → ms (넘치는 달·날은 알아서 넘어간다)
+  const KST = 9 * 60 * MIN;
+  function parts(ms) {
+    const d = new Date(Number(ms) + KST);
+    return { y: d.getUTCFullYear(), mo: d.getUTCMonth() + 1, d: d.getUTCDate(), wd: d.getUTCDay(), h: d.getUTCHours(), mi: d.getUTCMinutes() };
+  }
+  function at(y, mo, d, h, mi) { return Date.UTC(y, mo - 1, d, h || 0, mi || 0) - KST; }
+  // 기기 시각이 한국 시각과 몇 분 다른가 (한국이 빠르면 +). 한국에 있는 기기는 0
+  function aheadMin(now) { return 9 * 60 + new Date(now == null ? Date.now() : now).getTimezoneOffset(); }
   // 생년월일은 코드에 두지 않는다 (2026-12-03 — 공개 저장소·배포 주소에서 누구나 받아 갈 수 있었다).
   // 앱이 로그인 뒤 데이터의 설정값(dogyeom-sleep/<가구>/settings/birth, 'YYYY-MM-DD')을 읽어 setBirth 로 넣는다.
   // 값이 없으면 나이·「태어난 지」는 빈칸으로 둔다
-  let BIRTH = null;
+  let BIRTH = null;   // { t: 그날 0시(ms), y, mo, d }
   function setBirth(v) {
     const m = typeof v === 'string' ? /^(\d{4})-(\d{2})-(\d{2})$/.exec(v) : null;
-    const d = m ? new Date(+m[1], +m[2] - 1, +m[3]) : null;
-    BIRTH = d && d.getMonth() === +m[2] - 1 && d.getDate() === +m[3] ? d : null;   // 02-31 같은 없는 날짜는 받지 않는다
+    const t = m ? at(+m[1], +m[2], +m[3]) : NaN, b = m ? parts(t) : null;
+    BIRTH = b && b.mo === +m[2] && b.d === +m[3] ? { t, y: b.y, mo: b.mo, d: b.d } : null;   // 02-31 같은 없는 날짜는 받지 않는다
     return !!BIRTH;
   }
   const hasBirth = () => !!BIRTH;
   // 태어난 지 며칠 (그날 0시 기준). 생년월일을 모르면 null
-  function sinceBirth(dayMs) { return BIRTH ? Math.round((dayMs - BIRTH.getTime()) / DAY) : null; }
+  function sinceBirth(dayMs) { return BIRTH ? Math.round((dayMs - BIRTH.t) / DAY) : null; }
 
   // 사건 목록 → 잠 목록 [{s, e, sleepId, wakeId, open}]
   //  - 수면 뒤 수면(기상 빠짐): 앞의 것을 버리고 뒤의 것부터 센다 (잘못 누른 경우가 대부분)
@@ -65,13 +77,13 @@
     return out;
   }
 
-  function dayStart(d) { const x = new Date(d); x.setHours(0, 0, 0, 0); return x.getTime(); }
-  function addDays(ms, n) { const x = new Date(ms); x.setDate(x.getDate() + n); return x.getTime(); }
+  function dayStart(d) { return Math.floor((Number(d) + KST) / DAY) * DAY - KST; }   // 그 순간이 든 한국 날짜의 0시
+  function addDays(ms, n) { return ms + n * DAY; }
 
   // 그날(자정~자정) 안에 들어온 조각들 [{from, to, open, cutS, cutE}] — 분 단위 (0~1440)
   // cutS/cutE: 자정에 잘린 쪽 (잠든·일어난 시각이 이 날이 아니라 전날·다음 날에 있다, 2026-10-03)
   function dayPieces(sess, day0) {
-    const day1 = addDays(day0, 1);   // 서머타임 없음. 그래도 날짜 연산으로 둔다
+    const day1 = addDays(day0, 1);
     const out = [];
     for (const x of sess) {
       const a = Math.max(x.s, day0), b = Math.min(x.e, day1);
@@ -91,7 +103,7 @@
   //  - 자는 중인 잠: 18~06시에 잠들었으면 밤잠으로 미리 센다(12시 이후에 잠들었으면 다음 날 아침 몫)
   // 밤잠은 일어난 날(아침 날짜)에, 낮잠은 잠든 날에 붙는다
   const NIGHT_MIN = 3 * 60, WAKE_BY_H = 13, EARLY_H = 6, BAD_H = 16, EVE_H = 18, BACK_GAP = 90, FWD_GAP = 210, RESLEEP_H = 7;
-  function hourOf(ms) { const d = new Date(ms); return d.getHours() + d.getMinutes() / 60; }
+  function hourOf(ms) { const p = parts(ms); return p.h + p.mi / 60; }
   function splitSleeps(sess) {
     const items = sess.filter(x => !x.stale && x.e > x.s).map(x => {
       const len = (x.e - x.s) / MIN;
@@ -152,21 +164,21 @@
   // 만 나이 「○세 ○개월 ○일」
   function age(dateMs) {
     if (!BIRTH) return '';
-    const d = new Date(dateMs);
-    let y = d.getFullYear() - BIRTH.getFullYear();
-    let m = d.getMonth() - BIRTH.getMonth();
-    let dd = d.getDate() - BIRTH.getDate();
-    if (dd < 0) { m -= 1; dd += new Date(d.getFullYear(), d.getMonth(), 0).getDate(); }
+    const p = parts(dateMs);
+    let y = p.y - BIRTH.y;
+    let m = p.mo - BIRTH.mo;
+    let dd = p.d - BIRTH.d;
+    if (dd < 0) { m -= 1; dd += parts(at(p.y, p.mo, 0)).d; }   // 앞 달의 날 수
     if (m < 0) { y -= 1; m += 12; }
     return `${y}세 ${m}개월 ${dd}일`;
   }
 
   // 그 날짜가 든 주의 일요일
-  function weekStart(ms) { const d = new Date(dayStart(ms)); d.setDate(d.getDate() - d.getDay()); return d.getTime(); }
+  function weekStart(ms) { const d0 = dayStart(ms); return d0 - parts(d0).wd * DAY; }
 
-  function ymd(ms) { const d = new Date(ms); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; }
-  function parseYmd(s) { const [y, m, d] = s.split('-').map(Number); return new Date(y, m - 1, d).getTime(); }
+  function ymd(ms) { const p = parts(ms); return `${p.y}-${String(p.mo).padStart(2, '0')}-${String(p.d).padStart(2, '0')}`; }
+  function parseYmd(s) { const [y, m, d] = s.split('-').map(Number); return at(y, m, d); }
 
-  const api = { MIN, DAY, setBirth, hasBirth, sinceBirth, STALE_H, BAD_H, sessions, orphans, dayStart, addDays, dayPieces, dayTotal, splitSleeps, daySleep, fmtDur, fmtDur2, fmtHM, age, weekStart, ymd, parseYmd };
+  const api = { MIN, DAY, parts, at, aheadMin, setBirth, hasBirth, sinceBirth, STALE_H, BAD_H, sessions, orphans, dayStart, addDays, dayPieces, dayTotal, splitSleeps, daySleep, fmtDur, fmtDur2, fmtHM, age, weekStart, ymd, parseYmd };
   if (typeof module !== 'undefined' && module.exports) module.exports = api; else root.Sleep = api;
 })(typeof window !== 'undefined' ? window : globalThis);

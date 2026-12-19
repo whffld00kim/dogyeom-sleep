@@ -11,8 +11,6 @@
       "package.json",
       "package-lock.json",
       "README.md",
-      "icons/icon-192.png",
-      "icons/icon-512.png",
       "icons/app-source.svg"
     ],
     "headers": [

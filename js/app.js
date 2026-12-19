@@ -23,14 +23,20 @@
    메모 쓰던 글 보호(임시 보관·바깥 터치로 안 닫힘·날짜는 창을 연 날·비우기 확인) · 자판에 맞춘 창 높이 ·
    화면이 다시 보이거나 연결이 돌아오면 서버 값을 새로 확인한 뒤에 새 기록을 보낸다(fresh) · 오래된 못 보낸 수정 버리기 ·
    판 번호·로그아웃(메모 화면 아래) · 서비스워커 등록을 여기로(index.html 에 줄 안 스크립트 없음)
+
+   ── 2026-12-19 ────────────────────────────────
+   방금 누른 기록 되돌리기(새 수면·기상을 넣으면 8초 동안 「되돌리기」 띠) ·
+   날짜·시각을 기기 시간대가 아니라 한국 시각으로(js/sleep.js parts·at — 이 파일에서 Date 의 getHours·getDate 같은 기기 시각 칸을 쓰지 않는다).
+   기기 시각이 한국과 다르면 기록 화면과 시각 창에 한 줄로 알린다
 ============================================= */
 (function () {
   'use strict';
   const S = window.Sleep;
   const $ = id => document.getElementById(id);
+  const monthStart = ms => { const p = S.parts(ms); return S.at(p.y, p.mo, 1); };   // 그 순간이 든 달의 1일 0시 (한국 시각)
   const QS = new URLSearchParams(location.search);
   const DEMO = QS.has('demo');
-  const APP_VER = '20261218';                             // index.html ?v= · sw.js CACHE 와 같은 값 (test/sw.test.js 가 본다)
+  const APP_VER = '20261219';                             // index.html ?v= · sw.js CACHE 와 같은 값 (test/sw.test.js 가 본다)
   const LS = { get: k => { try { return localStorage.getItem(k); } catch (e) { return null; } }, set: (k, v) => { try { v === null ? localStorage.removeItem(k) : localStorage.setItem(k, v); } catch (e) {} } };
   if (QS.get('me') === '1') LS.set('dsleep_me', '1');
   let meOn = LS.get('dsleep_me') === '1';                 // 이 기기에서 「나」 전환을 보일지
@@ -54,7 +60,7 @@
   let recDay = S.dayStart(Date.now());
   let sumWeek = S.weekStart(Date.now());
   let editing = null;   // { id?, type }
-  let memoMonth = (() => { const d = new Date(); return new Date(d.getFullYear(), d.getMonth(), 1).getTime(); })();
+  let memoMonth = monthStart(Date.now());
 
   /* ---------- 폰 사본으로 먼저 열기 (2026-10-15) ----------
      전엔 열 때마다 로그인 확인 → 가구 번호(서버 왕복) → 기록 전체(약 480KB)를 다 받은 뒤에야 화면을 보였다.
@@ -149,11 +155,10 @@
   }
   const WD = ['일', '월', '화', '수', '목', '금', '토'];
   function hm(ms) {
-    const d = new Date(ms); let h = d.getHours(); const m = String(d.getMinutes()).padStart(2, '0');
+    const p = S.parts(ms); let h = p.h; const m = String(p.mi).padStart(2, '0');
     const ap = h < 12 ? '오전' : '오후'; h = h % 12 || 12;
     return { ap, text: `${h}:${m}` };
   }
-  function hhmm(ms) { const d = new Date(ms); return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`; }
   function hourLabel(i) { const h = i % 12; return h === 0 ? 12 : h; }
 
   function recompute() { sess = S.sessions(events, Date.now()); split = S.splitSleeps(sess); }
@@ -195,7 +200,7 @@
   function switchWho(w) {
     if (w === who) return;
     who = w; LS.set('dsleep_who', who);
-    applyWho(); render(); renderMemos();
+    hideUndo(); applyWho(); render(); renderMemos();
   }
   function setMeOn(on) {
     meOn = on; LS.set('dsleep_me', on ? '1' : null);
@@ -220,8 +225,9 @@
 
   /* ---------- 기록 ---------- */
   function renderRecord() {
-    const d = new Date(recDay);
-    $('rec-date').textContent = `${d.getFullYear()}년 ${d.getMonth() + 1}월 ${d.getDate()}일 (${WD[d.getDay()]})`;
+    const d = S.parts(recDay);
+    $('rec-date').textContent = `${d.y}년 ${d.mo}월 ${d.d}일 (${WD[d.wd]})`;
+    tzNote();
     $('rec-age').textContent = S.age(recDay);
     const since = S.sinceBirth(recDay);
     $('rec-since').textContent = since == null ? '' : since;
@@ -249,9 +255,9 @@
     // 그대로 다음 수면·기상을 누르면 그 밤이 말없이 합계에서 빠지거나 이틀짜리 잠이 된다. 누르면 기상을 채울 날로 간다
     const st = sess.find(x => x.open && x.stale), al = $('rec-alert');
     if (st && recDay >= S.dayStart(st.s)) {
-      const fix = fixDayOf(st.s), fd = new Date(fix);
+      const fix = fixDayOf(st.s), fd = S.parts(fix);
       al.dataset.day = String(fix);
-      al.textContent = `⚠️ ${when(st.s)} 수면에 기상이 빠져 있어요 — ` + (recDay === fix ? '아래 「기상」으로 일어난 시각을 넣어 주세요' : `눌러서 ${fd.getMonth() + 1}월 ${fd.getDate()}일 화면에서 채우기`);
+      al.textContent = `⚠️ ${when(st.s)} 수면에 기상이 빠져 있어요 — ` + (recDay === fix ? '아래 「기상」으로 일어난 시각을 넣어 주세요' : `눌러서 ${fd.mo}월 ${fd.d}일 화면에서 채우기`);
       al.classList.remove('hidden');
     } else al.classList.add('hidden');
 
@@ -282,13 +288,31 @@
     const memo = memos[S.ymd(recDay)];
     $('memo-text').textContent = memo && memo.text ? memo.text : '';
     $('memo-text').classList.toggle('hidden', !(memo && memo.text));
+    undoCheck();
   }
 
-  const when = ms => { const d = new Date(ms), x = hm(ms); return `${d.getMonth() + 1}월 ${d.getDate()}일 ${x.ap} ${x.text}`; };
+  /* ---------- 한국 시각 안내 (2026-12-19) ----------
+     화면의 날짜·시각은 어디서 열어도 한국 시각이다. 기기 시각이 한국과 다르면(해외) 기록 화면 맨 위와 시각 창에 한 줄로 알린다 —
+     시각을 손으로 넣을 때 이곳 시계가 아니라 한국 시각으로 넣어야 해서. 「수면」·「기상」을 눌러 그대로 저장하는 것은 지금 순간이라 어디서든 맞다 */
+  function gapText(min) { const a = Math.abs(min), h = Math.floor(a / 60), m = a % 60; return (h ? h + '시간' : '') + (h && m ? ' ' : '') + (m ? m + '분' : ''); }
+  function hereClock(ms) { const d = new Date(ms); let h = d.getHours(); const ap = h < 12 ? '오전' : '오후'; h = h % 12 || 12; return `${ap} ${h}:${String(d.getMinutes()).padStart(2, '0')}`; }   // 이곳(기기) 시계 — 안내 글에서만 쓴다
+  function tzNote() {
+    const gap = S.aheadMin(Date.now()), el = $('tz-note');
+    el.classList.toggle('hidden', !gap);
+    if (gap) el.textContent = `🌏 시각은 모두 한국 시각이에요 (이곳보다 ${gapText(gap)} ${gap > 0 ? '빠름' : '느림'})`;
+    return gap;
+  }
+  function tzClockNote() {
+    const gap = S.aheadMin(Date.now()), el = $('tm-tz');
+    el.classList.toggle('hidden', !gap);
+    if (gap) { const k = hm(Date.now()); el.textContent = `한국 시각으로 넣어요 · 지금 한국 ${k.ap} ${k.text} (이곳 ${hereClock(Date.now())})`; }
+  }
+
+  const when = ms => { const d = S.parts(ms), x = hm(ms); return `${d.mo}월 ${d.d}일 ${x.ap} ${x.text}`; };
   // 기상이 빠진 수면의 기상을 채울 날 — 낮 12시 뒤에 잠들었으면 다음 날 아침, 아니면 그날 (오늘보다 뒤로는 안 간다)
   function fixDayOf(s) {
-    const d = new Date(s), day = S.dayStart(s);
-    return Math.min(d.getHours() >= 12 ? S.addDays(day, 1) : day, S.dayStart(Date.now()));
+    const day = S.dayStart(s);
+    return Math.min(S.parts(s).h >= 12 ? S.addDays(day, 1) : day, S.dayStart(Date.now()));
   }
   // 저장하려는 기록이 짝을 깨는가 (2026-12-18) — 깨면 저장 전에 한 번 묻는다. 물어볼 글을 돌려준다(없으면 null).
   // 수면 뒤 수면(앞 잠이 합계에서 빠짐) · 기상 뒤 기상 · 수면보다 앞선 기상 · 16시간 넘게 묶이는 잠(기상이 빠진 것)
@@ -311,8 +335,8 @@
   /* ---------- 정리표 ---------- */
   function renderSummary() {
     const w0 = sumWeek, w6 = S.addDays(w0, 6);
-    const a = new Date(w0), b = new Date(w6);
-    $('sum-range').textContent = `${a.getFullYear()}년 ${a.getMonth() + 1}월 ${a.getDate()}일 ~ ${b.getFullYear() !== a.getFullYear() ? b.getFullYear() + '년 ' : ''}${b.getMonth() + 1}월 ${b.getDate()}일`;
+    const a = S.parts(w0), b = S.parts(w6);
+    $('sum-range').textContent = `${a.y}년 ${a.mo}월 ${a.d}일 ~ ${b.y !== a.y ? b.y + '년 ' : ''}${b.mo}월 ${b.d}일`;
     $('sum-age').textContent = S.age(Math.min(w6, Date.now()));
     $('sum-next').disabled = w0 >= S.weekStart(Date.now());
     $('sum-today').classList.toggle('off', w0 === S.weekStart(Date.now()));
@@ -327,7 +351,7 @@
     // 정리표가 숨어 있으면 0이라 1px/분으로 어림
     const pxm = ($('chart').clientHeight || 1440) / 1440;
     for (let k = 0; k < 7; k++) {
-      const d0 = S.addDays(w0, k), d = new Date(d0);
+      const d0 = S.addDays(w0, k), d = S.parts(d0);
       const pieces = S.dayPieces(sess, d0);
       // 시각 글자 자리 정하기 (2026-10-03). 기본은 막대 바깥(위·아래). 그래프 끝에 닿으면 안쪽(.in).
       // 잠깐 깼다 다시 잔 날은 앞 막대의 일어난 시각과 뒤 막대의 잠든 시각이 같은 틈에 들어가 겹친다(9/14 사례) →
@@ -356,8 +380,8 @@
           return `<div class="bar${p.open ? ' open' : ''}" style="top:${p.from / 14.4}%;height:${len / 14.4}%">${top}${bot}</div>`;
         }).join('') +
         `</button>`;
-      const cls = d.getDay() === 0 ? 'sun' : d.getDay() === 6 ? 'sat' : '';
-      labels += `<div class="xl"><span class="${cls}"><i class="long">${d.getMonth() + 1}월 ${d.getDate()}일</i><i class="short">${d.getMonth() + 1}/${d.getDate()}</i></span>` +
+      const cls = d.wd === 0 ? 'sun' : d.wd === 6 ? 'sat' : '';
+      labels += `<div class="xl"><span class="${cls}"><i class="long">${d.mo}월 ${d.d}일</i><i class="short">${d.mo}/${d.d}</i></span>` +
         // 오늘까지는 기록이 없어도 칸을 채운다 (2026-09-30 사용자 요청 — 날짜 밑 숫자가 늘 보이게). 폰은 9:40, 넓은 화면은 9시간 40분
         (d0 <= today ? `<small>${nightLabel(ds)}<br>${ds.napCount ? `<b class="np${ds.napOpen ? ' live' : ''}"><i class="ico">☀️</i>${durLabel(ds.nap)}</b>` : '&nbsp;'}</small>` : `<small>&nbsp;<br>&nbsp;</small>`) + `</div>`;
     }
@@ -377,28 +401,28 @@
 
   /* ---------- 주 고르기 ---------- */
   function openWeekPicker() {
-    const cur = new Date(sumWeek + 3 * S.DAY);   // 목요일이 든 달로 본다
+    const cur = S.parts(sumWeek + 3 * S.DAY);   // 목요일이 든 달로 본다
     const yearSel = $('wk-year'), monSel = $('wk-month');
-    const thisYear = new Date().getFullYear();
+    const thisYear = S.parts(Date.now()).y;
     yearSel.innerHTML = '';
     for (let yy = 2020; yy <= thisYear; yy++) yearSel.innerHTML += `<option value="${yy}">${yy}년</option>`;
     monSel.innerHTML = '';
     for (let mm = 1; mm <= 12; mm++) monSel.innerHTML += `<option value="${mm}">${mm}월</option>`;
-    yearSel.value = cur.getFullYear(); monSel.value = cur.getMonth() + 1;
+    yearSel.value = cur.y; monSel.value = cur.mo;
     fillWeeks();
     $('week-modal').classList.remove('hidden'); pushLayer('modal');
   }
   function fillWeeks() {
     const yy = +$('wk-year').value, mm = +$('wk-month').value;
-    const first = new Date(yy, mm - 1, 1).getTime(), last = new Date(yy, mm, 0).getTime();
+    const first = S.at(yy, mm, 1), last = S.at(yy, mm + 1, 0);
     let w = S.weekStart(first), html = '';
     const nowW = S.weekStart(Date.now());
     while (w <= last) {
-      const a = new Date(w), b = new Date(S.addDays(w, 6));
+      const a = S.parts(w), b = S.parts(S.addDays(w, 6));
       let tot = 0, n = 0;
       for (let k = 0; k < 7; k++) { const ds = S.daySleep(split, S.addDays(w, k)); if (ds.night != null && !ds.nightOpen) { tot += ds.night; n++; } }
       html += `<button class="wk${w === sumWeek ? ' on' : ''}" data-w="${w}" ${w > nowW ? 'disabled' : ''}>
-        <span>${a.getMonth() + 1}/${a.getDate()} ~ ${b.getMonth() + 1}/${b.getDate()}</span>
+        <span>${a.mo}/${a.d} ~ ${b.mo}/${b.d}</span>
         <small>${n ? '밤잠 평균 ' + S.fmtDur(tot / n) : '기록 없음'}</small></button>`;
       w = S.addDays(w, 7);
     }
@@ -416,12 +440,12 @@
     if ($('memos-screen').classList.contains('hidden')) return;
     const q = $('mm-search').value.trim();
     const all = memoList();
-    const m = new Date(memoMonth);
-    $('mm-month').textContent = `${m.getFullYear()}년 ${m.getMonth() + 1}월`;
-    const nowM = new Date(); $('mm-next').disabled = memoMonth >= new Date(nowM.getFullYear(), nowM.getMonth(), 1).getTime();
+    const m = S.parts(memoMonth);
+    $('mm-month').textContent = `${m.y}년 ${m.mo}월`;
+    $('mm-next').disabled = memoMonth >= monthStart(Date.now());
     // 검색 중엔 전체 기간, 아니면 고른 달
     $('memos-nav').classList.toggle('dim', !!q);
-    const prefix = `${m.getFullYear()}-${String(m.getMonth() + 1).padStart(2, '0')}`;
+    const prefix = `${m.y}-${String(m.mo).padStart(2, '0')}`;
     const words = q.toLowerCase().split(/\s+/).filter(Boolean);
     const list = q ? all.filter(x => words.every(w => x.text.toLowerCase().includes(w))) : all.filter(x => x.key.startsWith(prefix));
     $('memos-count').textContent = q ? `검색 ${list.length}건 / 전체 ${all.length}건` : `이 달 ${list.length}건 · 전체 ${all.length}건`;
@@ -429,12 +453,12 @@
     const hlRe = words.length ? new RegExp('(' + words.map(reEsc).join('|') + ')', 'gi') : null;
     const hl = t => hlRe ? t.split(hlRe).map((s, i) => i % 2 ? `<mark>${esc(s)}</mark>` : esc(s)).join('') : esc(t);
     $('memos-list').innerHTML = list.length ? list.map(x => {
-      const d = new Date(S.parseYmd(x.key));
-      return `<button class="mcard" data-key="${esc(x.key)}"><div class="md">${d.getFullYear()}년 ${d.getMonth() + 1}월 ${d.getDate()}일 (${WD[d.getDay()]})<small>${S.age(d.getTime())}</small></div><div class="mt">${hl(x.text)}</div></button>`;
+      const t = S.parseYmd(x.key), d = S.parts(t);
+      return `<button class="mcard" data-key="${esc(x.key)}"><div class="md">${d.y}년 ${d.mo}월 ${d.d}일 (${WD[d.wd]})<small>${S.age(t)}</small></div><div class="mt">${hl(x.text)}</div></button>`;
     }).join('') : `<div class="empty">${q ? '찾는 메모가 없습니다' : '이 달에 쓴 메모가 없습니다'}</div>`;
   }
   function openMemos() {
-    const d = new Date(recDay); memoMonth = new Date(d.getFullYear(), d.getMonth(), 1).getTime();
+    memoMonth = monthStart(recDay);
     $('memos-screen').classList.remove('hidden'); pushLayer('screen'); renderMemos(); renderAbout();
   }
   // 판 번호·로그인한 계정·로그아웃 — 메모 화면 맨 아래 (2026-12-18. 폰에 새 판이 깔렸는지, 어느 계정인지 볼 곳이 없었다)
@@ -443,20 +467,20 @@
     $('about-text').textContent = '판 ' + APP_VER + (DEMO ? ' · 둘러보기' : email ? ' · ' + email : '');
     $('about-logout').classList.toggle('hidden', DEMO || !uid);
   }
-  function shiftMonth(n) { const d = new Date(memoMonth); memoMonth = new Date(d.getFullYear(), d.getMonth() + n, 1).getTime(); renderMemos(); }
+  function shiftMonth(n) { const d = S.parts(memoMonth); memoMonth = S.at(d.y, d.mo + n, 1); renderMemos(); }
   function openMonthPicker() {
-    const y = $('mo-year'), thisYear = new Date().getFullYear();
+    const y = $('mo-year'), thisYear = S.parts(Date.now()).y;
     y.innerHTML = ''; for (let yy = 2020; yy <= thisYear; yy++) y.innerHTML += `<option value="${yy}">${yy}년</option>`;
-    y.value = new Date(memoMonth).getFullYear(); fillMonths();
+    y.value = S.parts(memoMonth).y; fillMonths();
     $('month-modal').classList.remove('hidden'); pushLayer('modal');
   }
   function fillMonths() {
-    const yy = +$('mo-year').value, now = new Date(), cnt = {};
+    const yy = +$('mo-year').value, now = Date.now(), cnt = {};
     for (const x of memoList()) { const k = x.key.slice(0, 7); cnt[k] = (cnt[k] || 0) + 1; }
     let h = '';
     for (let mm = 1; mm <= 12; mm++) {
-      const t = new Date(yy, mm - 1, 1).getTime(), k = `${yy}-${String(mm).padStart(2, '0')}`;
-      h += `<button class="mo${t === memoMonth ? ' on' : ''}" data-t="${t}" ${t > now.getTime() ? 'disabled' : ''}>${mm}월<small>${cnt[k] ? cnt[k] + '건' : ''}</small></button>`;
+      const t = S.at(yy, mm, 1), k = `${yy}-${String(mm).padStart(2, '0')}`;
+      h += `<button class="mo${t === memoMonth ? ' on' : ''}" data-t="${t}" ${t > now ? 'disabled' : ''}>${mm}월<small>${cnt[k] ? cnt[k] + '건' : ''}</small></button>`;
     }
     $('mo-grid').innerHTML = h;
   }
@@ -515,11 +539,11 @@
     else if (recDay === S.dayStart(Date.now())) when = Date.now();
     else when = recDay + (t === 'sleep' ? (ME(who) ? 22 : 21) : (ME(who) ? 5 : 7)) * 3600 * 1000;   // 지난 날짜면 그럴듯한 시각으로 (나: 22시·5시)
     // 날짜는 고르지 않는다(2026-10-02 사용자 결정) — 새 기록은 보고 있는 날, 수정은 그 기록의 날 그대로
-    const w = new Date(when); clk.h = w.getHours(); clk.m = w.getMinutes(); clk.mode = 'h';
+    const w = S.parts(when); clk.h = w.h; clk.m = w.mi; clk.mode = 'h';
     $('tm-date').value = S.ymd(when);
     $('tm-del').classList.toggle('hidden', !ev);
     $('time-modal').classList.toggle('sleep', t === 'sleep');
-    drawClock();
+    drawClock(); tzClockNote();
     $('time-modal').classList.remove('hidden'); pushLayer('modal');
   }
   const MODALS = ['time-modal', 'memo-modal', 'week-modal', 'month-modal'];
@@ -632,12 +656,51 @@
   // 아직 서버에 안 간 새 기록은 서버 값에 없어도 보이게 (서버 확인 전에 누른 것, 지난번에 못 보낸 것)
   function withPending(w, server) {
     let out = server;
-    for (const op of pendingList()) {
-      if (!isEventSet(op, w) || !op.value || inflight.has(op.id)) continue;   // 보내는 중인 것은 SDK 가 보여 주고, 규칙에 막히면 SDK 가 거둔다
+    const list = pendingList();
+    const gone = new Set(list.filter(op => op.kind === 'remove' && op.uid === uid).map(op => op.path));   // 넣자마자 되돌린 기록 — 지우기까지 적혀 있으면 되살리지 않는다 (2026-12-19)
+    for (const op of list) {
+      if (!isEventSet(op, w) || !op.value || inflight.has(op.id) || gone.has(op.path)) continue;   // 보내는 중인 것은 SDK 가 보여 주고, 규칙에 막히면 SDK 가 거둔다
       const k = op.path.split('/').pop();
       if (!(k in out)) { if (out === server) out = { ...server }; out[k] = op.value; }
     }
     return out;
+  }
+
+  /* ---------- 방금 누른 기록 되돌리기 (2026-12-19) ----------
+     새 수면·기상을 넣으면 8초 동안 아래에 「🌙 수면 오후 9:05 기록 · 되돌리기」 띠가 뜬다. 잘못 눌렀을 때 줄을 찾아 열고 「이 기록 삭제」 → 확인까지
+     가지 않고 한 번에 지운다(자는 아이 옆에서 한 손으로 누르는 앱이라 잘못 누르기가 잦다). 수정·삭제에는 띠가 없다(삭제는 이미 한 번 묻는다).
+     아직 서버로 안 간 기록(받아 둔 것)이면 보낼 목록에서 빼고, 이미 보냈거나 보내는 중이면 지우기를 보낸다(끊겨 있으면 차례대로 간다) */
+  const UNDO_MS = 8000;
+  let undo = null;   // { w, key, path, seen } — seen: 화면에 한 번이라도 그려졌는가 (그 뒤 사라지면 띠도 내린다)
+  function showUndo(w, key, rec) {
+    const t = hm(rec.t), el = $('undo');
+    undo = { w, key, path: paths[w] + '/events/' + key, seen: false };
+    $('undo-text').textContent = `${rec.type === 'sleep' ? '🌙 수면' : '☀️ 기상'} ${t.ap} ${t.text} 기록`;
+    el.classList.remove('hidden');
+    clearTimeout(showUndo._t); showUndo._t = setTimeout(hideUndo, UNDO_MS);
+  }
+  function hideUndo() { clearTimeout(showUndo._t); undo = null; $('undo').classList.add('hidden'); }
+  // 다시 그릴 때마다: 그 기록이 사라졌으면(상대가 같은 순간을 먼저 눌러 버려졌다 · 다른 기기에서 지웠다 · 프로필을 바꿨다) 띠를 내린다
+  function undoCheck() {
+    if (!undo) return;
+    if (undo.w !== who) return hideUndo();
+    if (undo.key in store[undo.w].events) undo.seen = true; else if (undo.seen) hideUndo();
+  }
+  async function undoNow() {
+    const u = undo; if (!u) return;
+    hideUndo();
+    if (DEMO) { delete store[u.w].events[u.key]; render(); return toast('기록을 되돌렸어요'); }
+    const held = pendingList().find(op => op.kind === 'set' && op.path === u.path && !inflight.has(op.id));
+    if (held) {                                              // 아직 안 보낸 것 — 보낼 목록에서 빼면 끝
+      pendingSave(pendingList().filter(op => op.id !== held.id));
+      heldHere.delete(held.id);
+      const next = { ...store[u.w].events }; delete next[u.key]; store[u.w].events = next;
+      if (u.w === who) { events = next; render(); }
+      saveCacheSoon();
+      return toast('기록을 되돌렸어요');
+    }
+    toast('기록을 되돌렸어요');
+    try { await write({ uid, path: u.path, kind: 'remove' }); } catch (e) { toast('되돌리지 못했어요 — ' + errText(e), 3500); }
   }
 
   async function saveTime() {
@@ -654,7 +717,7 @@
     const warn = pairWarn(id, rec);
     if (warn && !confirm(warn + '\n\n그래도 저장할까요?')) return;   // 창은 그대로 둔다 — 시각을 고치거나 취소
     closeModals();
-    if (DEMO) { events[id || 'd' + Date.now()] = { ...(events[id] || {}), ...rec }; render(); return; }
+    if (DEMO) { const k = id || 'd' + Date.now(); events[k] = { ...(events[id] || {}), ...rec }; if (!id) showUndo(who, k, rec); render(); return; }
     if (!path) return toast('저장할 곳이 아직 준비되지 않았습니다');
     recDay = S.dayStart(t); renderRecord();   // RTDB 로컬 이벤트가 await보다 먼저 그리므로 날짜를 먼저 옮긴다
     try {
@@ -663,7 +726,9 @@
         if (!r.committed) toast('이미 지워진 기록입니다');
       } else {
         // push 키만 미리 받는다 (쓰기 없음). 로그인 확인 전(ref 없음)엔 같은 모양으로 직접 만든다
-        const op = { uid, path: path + '/events/' + (ref ? ref.child('events').push().key : pushKey()), kind: 'set', value: rec };
+        const key = ref ? ref.child('events').push().key : pushKey();
+        const op = { uid, path: path + '/events/' + key, kind: 'set', value: rec };
+        showUndo(who, key, rec);
         if (!loaded[who] || !fresh[who]) holdNew(who, op);   // 서버 확인 전(또는 연결이 끊겼다 막 돌아온 때) — 받아 두고 서버 값이 오면 보낸다
         else await write(op);
       }
@@ -700,8 +765,8 @@
     const d = drafts()[dk];
     if (typeof prefill === 'string') text = prefill;
     else if (d && typeof d.text === 'string' && d.text.trim() !== orig.trim()) { text = d.text; toast('쓰던 글을 되살렸어요'); }
-    const d0 = new Date(recDay);
-    $('memo-modal-date').textContent = `${d0.getMonth() + 1}월 ${d0.getDate()}일 (${WD[d0.getDay()]})`;
+    const d0 = S.parts(recDay);
+    $('memo-modal-date').textContent = `${d0.mo}월 ${d0.d}일 (${WD[d0.wd]})`;
     $('memo-input').value = text;
     $('memo-modal').classList.remove('hidden'); pushLayer('modal');
     memoCtx = { who, key, orig, dk };
@@ -764,6 +829,7 @@
       closeMemos(); firebase.auth().signOut();
     };
     $('tm-ok').onclick = saveTime; $('tm-cancel').onclick = closeModals; $('tm-del').onclick = deleteEvent;
+    $('undo-btn').onclick = undoNow;
     bindClock();
     $('memo-ok').onclick = saveMemo; $('memo-cancel').onclick = cancelMemo;
 
@@ -954,7 +1020,7 @@
     }
     store.me.memos[S.ymd(S.addDays(d, -2))] = { text: '밤에 폰을 안 봤더니 금방 잠들었다.' };
     events = store.dogyeom.events; memos = store.dogyeom.memos;   // 아래 예시는 도겸 쪽
-    { const b = new Date(d); b.setFullYear(b.getFullYear() - 5); b.setMonth(b.getMonth() - 2); b.setDate(b.getDate() - 20); applyBirth(S.ymd(b.getTime())); }   // 예시용으로 지어낸 날짜 (오늘에서 5년 2개월 20일 전 — 실제와 무관)
+    { const b = S.parts(d); applyBirth(S.ymd(S.at(b.y - 5, b.mo - 2, b.d - 20))); }   // 예시용으로 지어낸 날짜 (오늘에서 5년 2개월 20일 전 — 실제와 무관)
     for (let k = 9; k >= 1; k--) {
       const day = S.addDays(d, -k);
       events['s' + n++] = { type: 'sleep', t: day + 22 * H + (k % 3) * 20 * 60 * 1000 };

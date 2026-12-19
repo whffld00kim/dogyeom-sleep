@@ -757,6 +757,186 @@ test('판 번호·계정·로그아웃이 메모 화면 아래에 있고, 로그
   assert.equal(await page.isVisible('#auth-form'), true);
 }));
 
+/* ---------- 2026-12-19: 방금 누른 기록 되돌리기 ---------- */
+test('되돌리기: 새 기록을 넣으면 띠가 뜨고, 누르면 그 기록만 지워진다 — 수정에는 띠가 없다', () => run({ fake: signedIn() }, async page => {
+  await waitApp(page);
+  assert.equal(await page.isHidden('#undo'), true);
+  await openNew(page, 'sleep'); await page.click('#tm-ok'); await settle(page);
+  assert.equal(await page.isVisible('#undo'), true);
+  assert.equal(await page.textContent('#undo-text'), '🌙 수면 오후 8:00 기록');
+  assert.equal(Object.keys(await serverEvents(page)).length, 7);
+  const box = await page.locator('#undo-btn').boundingBox();
+  assert.ok(box.height >= 40 && box.width >= 60, '누를 자리 ' + JSON.stringify(box));
+  await page.click('#undo-btn'); await settle(page);
+  assert.equal(await page.isHidden('#undo'), true);
+  assert.deepEqual(Object.keys(await serverEvents(page)).sort(), Object.keys(sampleEvents()).sort(), '방금 넣은 것만 지워졌다');
+  assert.equal(await page.locator('#rec-events .ev').count(), 1);
+  assert.match(await toastText(page), /기록을 되돌렸어요/);
+  assert.equal(await journal(page), null);
+  assert.deepEqual(page.__dialogs, [], '되돌리기는 다시 묻지 않는다');
+  await page.click('#rec-events .ev'); await page.waitForSelector('#time-modal:not(.hidden)'); await page.click('#tm-ok'); await settle(page);
+  assert.equal(await page.isHidden('#undo'), true, '수정에는 띠가 없다');
+}));
+
+test('되돌리기 띠는 8초 뒤 사라지고 기록은 남는다 — 프로필을 바꿔도 사라진다', () => run({ fake: signedIn(), query: '?me=1' }, async page => {
+  await waitApp(page);
+  await openNew(page, 'sleep'); await page.click('#tm-ok'); await settle(page);
+  assert.equal(await page.isVisible('#undo'), true);
+  await page.clock.fastForward(7000);
+  assert.equal(await page.isVisible('#undo'), true, '7초까지는 보인다');
+  await page.clock.fastForward(1500);
+  assert.equal(await page.isHidden('#undo'), true);
+  assert.equal(Object.keys(await serverEvents(page)).length, 7, '기록은 그대로');
+  await openNew(page, 'wake'); await page.click('#tm-ok'); await settle(page);
+  assert.equal(await page.textContent('#undo-text'), '☀️ 기상 오후 8:00 기록');
+  await page.click('#rec-who .seg[data-w=me]');
+  assert.equal(await page.isHidden('#undo'), true, '다른 프로필 화면에서는 띠가 없다');
+  assert.equal(Object.keys(await serverEvents(page)).length, 8);
+}));
+
+test('되돌리기: 끊긴 채 누른 기록(아직 안 보낸 것)은 보낼 목록에서 빠져, 연결돼도 서버에 가지 않는다', () => run({ fake: signedIn() }, async page => {
+  await waitApp(page);
+  await page.evaluate(() => window.__fake.db.goOffline());
+  await openNew(page, 'sleep'); await page.click('#tm-ok'); await page.waitForTimeout(200);
+  assert.equal((await journal(page)).length, 1);
+  assert.equal(await page.locator('#rec-events .ev').count(), 2);
+  await page.click('#undo-btn');
+  assert.equal(await journal(page), null, '보낼 목록에서 뺐다');
+  assert.equal(await page.locator('#rec-events .ev').count(), 1);
+  await page.evaluate(() => window.__fake.db.goOnline()); await page.waitForTimeout(400); await settle(page);
+  assert.equal(Object.keys(await serverEvents(page)).length, 6, '서버에 가지 않았다');
+  assert.equal(await page.locator('#rec-events .ev').count(), 1);
+  await reopen(page, await serverState(page));
+  assert.equal(await page.locator('#rec-events .ev').count(), 1, '다시 열어도 되살아나지 않는다');
+}));
+
+test('되돌리기: 저장된 뒤 끊긴 채 되돌리고 앱이 꺼져도, 다음에 열 때 지워진다', () => run({ fake: signedIn() }, async page => {
+  await waitApp(page);
+  await openNew(page, 'sleep'); await page.click('#tm-ok'); await settle(page);
+  assert.equal(Object.keys(await serverEvents(page)).length, 7);
+  await page.evaluate(() => window.__fake.db.goOffline());
+  await page.click('#undo-btn'); await page.waitForTimeout(200);
+  assert.equal(await page.locator('#rec-events .ev').count(), 1, '화면에서는 바로 빠진다');
+  const j = await journal(page);
+  assert.deepEqual([j.length, j[0].kind], [1, 'remove'], '지우기가 기기에 적혀 있다');
+  assert.equal(Object.keys(await serverEvents(page)).length, 7, '서버는 아직 모른다');
+  await reopen(page, await serverState(page));
+  assert.deepEqual(Object.keys(await serverEvents(page)).sort(), Object.keys(sampleEvents()).sort());
+  assert.equal(await journal(page), null);
+  assert.equal(await page.locator('#rec-events .ev').count(), 1);
+}));
+
+test('되돌리기 띠: 상대가 같은 순간을 먼저 눌러 내 기록이 버려지면 띠도 내려간다', () => run({ fake: signedIn() }, async page => {
+  await waitApp(page);
+  await reopenFromCache(page, signedIn({ online: false }));
+  await waitApp(page);
+  await page.evaluate(p => window.__fake.db.serverSet(p, { type: 'sleep', t: Date.now() - 2 * 60 * 1000, by: 'uid-test-b', at: 3 }), `${EV}/e-other`);
+  await openNew(page, 'sleep'); await page.click('#tm-ok'); await page.waitForTimeout(200);
+  assert.equal(await page.isVisible('#undo'), true);
+  await page.evaluate(() => window.__fake.db.goOnline());
+  assert.match(await toastText(page), /넣지 않았어요/);
+  await settle(page);
+  assert.equal(await page.isHidden('#undo'), true, '되돌릴 내 기록이 없으니 띠도 없다 (상대 기록을 지우면 안 된다)');
+  assert.ok((await serverEvents(page))['e-other']);
+}));
+
+test('둘러보기(?demo=1)에서도 되돌리기가 된다', () => run({ query: '?demo=1' }, async page => {
+  await waitApp(page);
+  const n = await page.locator('#rec-events .ev').count();
+  await openNew(page, 'sleep'); await page.click('#tm-ok');
+  assert.equal(await page.locator('#rec-events .ev').count(), n + 1);
+  await page.click('#undo-btn');
+  assert.equal(await page.locator('#rec-events .ev').count(), n);
+  assert.equal(await page.isHidden('#undo'), true);
+}));
+
+/* ---------- 2026-12-19: 날짜·시각은 기기 시간대가 아니라 한국 시각 ---------- */
+test('한국에 있는 기기에는 시각 안내가 없다', () => run({ fake: signedIn() }, async page => {
+  await waitApp(page);
+  assert.equal(await page.isHidden('#tz-note'), true);
+  await openNew(page, 'sleep');
+  assert.equal(await page.isHidden('#tm-tz'), true);
+}));
+
+test('해외에서 열어도 날짜·시각·합계·정리표가 한국에서와 같고, 한 줄로 알린다', async () => {
+  const snap = async page => {
+    await waitApp(page);
+    const rec = { date: await page.textContent('#rec-date'), total: (await page.textContent('#rec-total')).replace(/\s/g, ''), rows: (await page.locator('#rec-events .ev').allTextContents()).map(t => t.replace(/\s+/g, ' ').trim()),
+      age: await page.textContent('#rec-age'), since: await page.textContent('#rec-since'), strip: await page.locator('#rec-strip .fill').evaluateAll(els => els.map(e => e.getAttribute('style'))) };
+    await page.click('#rec-prev');
+    rec.prev = { date: await page.textContent('#rec-date'), rows: (await page.locator('#rec-events .ev').allTextContents()).map(t => t.replace(/\s+/g, ' ').trim()), total: (await page.textContent('#rec-total')).replace(/\s/g, '') };
+    await page.evaluate(() => document.getElementById('rec-next').click());   // 다음 날 화살표는 화면에 안 보인다(밀어서 넘김)
+    await page.click('.tab[data-page="summary"]');
+    rec.sum = { range: await page.textContent('#sum-range'), meta: await page.textContent('#sum-meta'), labels: await page.locator('#x-labels .xl').allTextContents(), bars: await page.locator('#chart .bar').evaluateAll(els => els.map(e => e.getAttribute('style') + '|' + e.textContent)), days: await page.locator('#chart .col').evaluateAll(els => els.map(e => e.dataset.day)) };
+    await page.click('#sum-range'); await page.waitForSelector('#week-modal:not(.hidden)');
+    rec.weeks = [await page.inputValue('#wk-year'), await page.inputValue('#wk-month'), ...(await page.locator('#wk-list .wk').allTextContents()).map(t => t.replace(/\s+/g, ' ').trim())];
+    await page.click('#wk-cancel');
+    await page.click('.tab[data-page="record"]');
+    await page.click('#open-memos');
+    rec.memoMonth = await page.textContent('#mm-month'); rec.memoNext = await page.isDisabled('#mm-next');
+    await page.click('#mm-prev'); rec.memoPrev = await page.textContent('#mm-month');
+    await page.click('#memos-back');
+    return rec;
+  };
+  const fake = () => signedIn({ server: baseServer({ 'dogyeom-sleep': { [HID]: { events: sampleEvents(), memos: { '2026-10-11': { text: '시험 메모', by: UID, at: 1 } }, settings: { birth: '2020-01-15' } } } }) });
+  // 한국 시각 11월 1일 00:30 — 로스앤젤레스는 아직 10월 31일 아침, 오클랜드는 같은 날 새벽
+  for (const clock of [undefined, '2026-11-01T00:30:00+09:00']) {
+    let seoul;
+    await run({ fake: fake(), ...(clock ? { clock } : {}) }, async page => { seoul = await snap(page); });
+    if (!clock) { assert.equal(seoul.date, '2026년 10월 12일 (월)'); assert.match(seoul.rows[0], /오전6:50/); }
+    else { assert.equal(seoul.date, '2026년 11월 1일 (일)'); assert.equal(seoul.memoMonth, '2026년 11월'); assert.match(seoul.sum.range, /^2026년 11월 1일 ~ 11월 7일/); }
+    for (const [timezoneId, note] of [['Asia/Ho_Chi_Minh', '이곳보다 2시간 빠름'], ['America/Los_Angeles', '이곳보다 16시간 빠름'], ['Asia/Kolkata', '이곳보다 3시간 30분 빠름'], ['Pacific/Auckland', '이곳보다 4시간 느림']]) {
+      await run({ fake: fake(), timezoneId, ...(clock ? { clock } : {}) }, async page => {
+        const got = await snap(page);
+        assert.deepEqual(got, seoul, timezoneId + ' — 한국에서 본 화면과 같아야 한다');
+        assert.equal(await page.isVisible('#tz-note'), true);
+        assert.equal(await page.textContent('#tz-note'), `🌏 시각은 모두 한국 시각이에요 (${note})`);
+      });
+    }
+  }
+});
+
+test('해외에서 새 기록: 시계는 한국 시각으로 뜨고, 그대로 저장하면 지금 순간으로 들어간다 (손으로 고르는 시각도 한국 시각)', () => run({ fake: signedIn(), timezoneId: 'Asia/Ho_Chi_Minh' }, async page => {
+  await waitApp(page);
+  await openNew(page, 'sleep');
+  assert.deepEqual(await modalTime(page), { date: '2026-10-12', time: '20:00' });
+  assert.equal(await page.textContent('#tm-tz'), '한국 시각으로 넣어요 · 지금 한국 오후 8:00 (이곳 오후 6:00)');
+  await page.click('#tm-ok'); await settle(page);
+  let added = Object.entries(await serverEvents(page)).filter(([k]) => k.startsWith('-fake'));
+  assert.equal(added[0][1].t, kst(2026, 10, 12, 20, 0), '지금 순간');
+  assert.equal(await page.textContent('#undo-text'), '🌙 수면 오후 8:00 기록');
+  // 지난 날에 손으로: 기본 07:00 → 한국 시각 07:00 으로 저장
+  await page.click('#undo-btn'); await settle(page);
+  await page.click('#rec-prev'); await page.click('#rec-prev');
+  await openNew(page, 'wake');
+  assert.deepEqual(await modalTime(page), { date: '2026-10-10', time: '07:00' });
+  page.__answer = true; await page.click('#tm-ok'); await settle(page);
+  added = Object.entries(await serverEvents(page)).filter(([k]) => k.startsWith('-fake'));
+  assert.equal(added.length, 1);
+  assert.equal(added[0][1].t, kst(2026, 10, 10, 7, 0));
+  // 달력은 한국 날짜의 오늘까지
+  await page.click('#rec-date');
+  assert.equal(await page.getAttribute('#rec-date-input', 'max'), '2026-10-12');
+}));
+
+test('해외의 자정은 날을 넘기지 않고, 한국의 자정에 새 날로 간다', () => run({ fake: signedIn(), timezoneId: 'Asia/Ho_Chi_Minh', clock: '2026-10-12T23:59:00+09:00' }, async page => {
+  await waitApp(page);
+  assert.equal(await page.textContent('#rec-date'), '2026년 10월 12일 (월)');
+  await page.clock.fastForward(2 * 60 * 1000);                       // 한국 00:01 (이곳은 22:01)
+  assert.equal(await page.textContent('#rec-date'), '2026년 10월 13일 (화)');
+  await page.clock.fastForward(2 * 3600 * 1000);                     // 이곳의 자정을 지나도
+  assert.equal(await page.textContent('#rec-date'), '2026년 10월 13일 (화)');
+}));
+
+test('코드가 기기 시간대의 달력·시계 칸을 쓰지 않는다 (안내 글의 「이곳 시각」 한 곳만)', () => {
+  const fs = require('fs');
+  const lines = f => fs.readFileSync(path.join(__dirname, '..', 'js', f), 'utf8').split(/\r?\n/).filter(l => /\.(?:get|set)(?:Hours|Minutes|Date|Day|Month|FullYear)\(|new Date\(\s*\d|new Date\(\s*[a-z]+\s*,/.test(l) && !/^\s*(\/\/|\*|\/\*)/.test(l));
+  assert.deepEqual(lines('sleep.js'), []);
+  const app = lines('app.js');
+  assert.equal(app.length, 1, app.join('\n'));
+  assert.match(app[0], /function hereClock/);
+});
+
 test('index.html 에 줄 안 스크립트·바깥 스크립트가 없다 (응답 머리 script-src 가 막는다)', () => {
   const html = require('fs').readFileSync(path.join(__dirname, '..', 'index.html'), 'utf8');
   const tags = [...html.matchAll(/<script\b([^>]*)>([\s\S]*?)<\/script>/g)];
